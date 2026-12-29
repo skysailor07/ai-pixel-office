@@ -22,6 +22,7 @@ public static partial class RichText
 
     static void Fill(TextBlock block, string text)
     {
+        SelectableText.Enable(block);
         block.Inlines.Clear();
         var end = 0;
         foreach (Match match in Mention().Matches(text))
@@ -49,7 +50,7 @@ public static partial class RichText
             if (PixelArt.Emoji.TryGetValue(element.Replace("\uFE0F", ""), out var glyph))
             {
                 Flush();
-                block.Inlines.Add(new InlineUIContainer(new PixelIcon { Glyph = glyph, Width = 20, Height = 20, Margin = new Thickness(1, 0, 1, -4) })
+                block.Inlines.Add(new InlineUIContainer(new PixelIcon { Glyph = glyph, Tag = element, Width = 20, Height = 20, Margin = new Thickness(1, 0, 1, -4) })
                     { BaselineAlignment = BaselineAlignment.Baseline });
             }
             else plain.Append(element);

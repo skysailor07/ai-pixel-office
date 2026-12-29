@@ -798,7 +798,7 @@ public partial class MainWindow : Window
         if (atBottom) NewButton.Visibility = Visibility.Collapsed;
     }
 
-    bool Copy(string text)
+    internal bool Copy(string text)
     {
         try { Clipboard.SetText(text); return true; }
         catch (COMException) { ShowBanner("剪貼簿正被其他程式使用，請再試一次。"); return false; }
@@ -810,7 +810,17 @@ public partial class MainWindow : Window
     void CancelReplyClick(object sender, RoutedEventArgs e) => SetReply(null);
     void JumpClick(object sender, RoutedEventArgs e) { atBottom = true; Scroll.ScrollToEnd(); }
     void ReplyClick(object sender, RoutedEventArgs e) => SetReply((MessageView)((MenuItem)sender).DataContext);
-    void CopyClick(object sender, RoutedEventArgs e) => Copy(((MessageView)((MenuItem)sender).DataContext).Message.Text);
+    void CopyClick(object sender, RoutedEventArgs e) => Copy(((MenuItem)sender).DataContext is MessageView view ? view.Message.Text : ((SessionLine)((MenuItem)sender).DataContext).Text);
+    void CopySelectedClick(object sender, RoutedEventArgs e)
+    {
+        if (((ContextMenu)((MenuItem)sender).Parent).PlacementTarget is TextBlock block && SelectableText.TextOf(block) is { Length: > 0 } text) Copy(text);
+    }
+    void TextMenuOpened(object sender, RoutedEventArgs e)
+    {
+        var menu = (ContextMenu)sender;
+        foreach (var item in menu.Items.OfType<MenuItem>().Where(i => (string)i.Header == "複製選取的文字"))
+            item.IsEnabled = menu.PlacementTarget is TextBlock block && SelectableText.TextOf(block) != "";
+    }
 
     static string FontPrefPath() => Path.Combine(AppContext.BaseDirectory, "..", "..", "data", "ui-font.txt");
 

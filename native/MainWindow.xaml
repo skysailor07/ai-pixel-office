@@ -295,7 +295,7 @@
         <DockPanel.ContextMenu>
           <ContextMenu>
             <MenuItem Header="回覆" Click="ReplyClick"/>
-            <MenuItem Header="複製文字" Click="CopyClick"/>
+            <MenuItem Header="複製整則" Click="CopyClick"/>
           </ContextMenu>
         </DockPanel.ContextMenu>
         <p:PixelIcon Glyph="{Binding Glyph}" Width="29" Height="29" Margin="0,2,9,0" VerticalAlignment="Top"
@@ -315,7 +315,15 @@
             <StackPanel>
               <TextBlock Text="{Binding Quote}" Visibility="{Binding QuoteVisibility}" Foreground="{StaticResource Muted}" FontSize="12"
                          TextTrimming="CharacterEllipsis" Margin="0,0,0,4"/>
-              <TextBlock p:RichText.Source="{Binding Text}" TextWrapping="Wrap" LineHeight="22" FontSize="14" Visibility="{Binding TextVisibility}"/>
+              <TextBlock p:RichText.Source="{Binding Text}" TextWrapping="Wrap" LineHeight="22" FontSize="14" Visibility="{Binding TextVisibility}">
+                <TextBlock.ContextMenu>
+                  <ContextMenu Opened="TextMenuOpened">
+                    <MenuItem Header="回覆" Click="ReplyClick"/>
+                    <MenuItem Header="複製選取的文字" Click="CopySelectedClick"/>
+                    <MenuItem Header="複製整則" Click="CopyClick"/>
+                  </ContextMenu>
+                </TextBlock.ContextMenu>
+              </TextBlock>
               <ItemsControl ItemsSource="{Binding Attachments}" Focusable="False">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
@@ -665,7 +673,14 @@
                                   </Style>
                                 </p:PixelFrame.Style>
                                 <StackPanel>
-                                  <TextBlock p:RichText.Source="{Binding Text}" TextWrapping="Wrap" LineHeight="22" FontSize="14" Visibility="{Binding TextVisibility}"/>
+                                  <TextBlock p:RichText.Source="{Binding Text}" TextWrapping="Wrap" LineHeight="22" FontSize="14" Visibility="{Binding TextVisibility}">
+                                    <TextBlock.ContextMenu>
+                                      <ContextMenu Opened="TextMenuOpened">
+                                        <MenuItem Header="複製選取的文字" Click="CopySelectedClick"/>
+                                        <MenuItem Header="複製整則" Click="CopyClick"/>
+                                      </ContextMenu>
+                                    </TextBlock.ContextMenu>
+                                  </TextBlock>
                                   <ItemsControl ItemsSource="{Binding Pictures}" Focusable="False">
                                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
