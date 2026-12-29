@@ -154,6 +154,8 @@ public partial class MainWindow
         var big = WindowState == WindowState.Maximized;
         var edge = SystemParameters.WindowResizeBorderThickness;
         Shell.Margin = big ? new Thickness(edge.Left + 4, edge.Top + 4, edge.Right + 4, edge.Bottom + 4) : default;
+        // The 34 high title bar starts below that margin; the chrome adds its own 6 for the resize border.
+        System.Windows.Shell.WindowChrome.GetWindowChrome(this).CaptionHeight = 28 + Shell.Margin.Top;
         MaximizeButton.ToolTip = big ? "還原" : "最大化";
     }
 }

@@ -7,7 +7,7 @@
         Background="{DynamicResource Bg}" Foreground="{DynamicResource Ink}"
         FontFamily="Segoe UI Variable Text, Noto Sans TC, Microsoft JhengHei UI" FontSize="15"
         TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType">
-  <WindowChrome.WindowChrome><WindowChrome CaptionHeight="34" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
+  <WindowChrome.WindowChrome><WindowChrome CaptionHeight="28" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
   <Window.Resources>
     <SolidColorBrush x:Key="Bg" Color="#171a29"/>
     <SolidColorBrush x:Key="Panel" Color="#20243a"/>
@@ -499,7 +499,8 @@
               </StackPanel>
             </Border>
             <Grid>
-              <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" ScrollChanged="OnScrollChanged" Focusable="False">
+              <!-- Not Auto: that lays out every message twice, with and without the bar, on each window resize. -->
+              <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Visible" ScrollChanged="OnScrollChanged" Focusable="False">
                 <ItemsControl x:Name="MessageList" Margin="13,6,10,0" Focusable="False"/>
               </ScrollViewer>
               <Button x:Name="NewButton" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,10" Click="JumpClick">
@@ -599,7 +600,7 @@
               <TextBlock x:Name="SessionOpenError" DockPanel.Dock="Top" Foreground="#ff8f8f" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,10" Style="{StaticResource HideEmpty}"/>
               <p:PixelFrame Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" Padding="5">
                 <Grid>
-                  <ScrollViewer x:Name="SessionScroll" VerticalScrollBarVisibility="Auto" ScrollChanged="SessionScrolled">
+                  <ScrollViewer x:Name="SessionScroll" VerticalScrollBarVisibility="Visible" ScrollChanged="SessionScrolled">
                     <ItemsControl x:Name="SessionLines" Focusable="False" Margin="10,8,10,0">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate>
