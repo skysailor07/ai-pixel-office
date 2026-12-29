@@ -350,15 +350,25 @@ function opencodeReader(home) {
   const sent = (data) => (data?.files || []).filter(isPicture).map((f) => ({ data: f.data }));
   const seen = (data) => (Array.isArray(data?.state?.content) ? data.state.content : []).filter((c) => c?.type === 'file' && isPicture(c)).map((c) => dataUrl(c.uri));
   const keys = (name, sources) => sources.length && { images: sources.map((_, i) => `${name}.${i}`) };
+  /** Whether all it does is wait for the chat room. A script may do other things first, so only after a minute. */
+  const listening = (id, now) => {
+    try {
+      const [last] = query(db, `select p.type, p.time_created as time, p.data from session_part p join session_message m on m.id = p.message_id
+        where p.session_id = ? order by m.seq desc, p.ordinal desc limit 1`, id);
+      const call = last?.type === 'tool' && parse(last.data);
+      return Boolean(call) && call.state?.status === 'running' && now - last.time > HOUR / 60
+        && /wait_for_messages/.test((call.name || call.tool || '') + JSON.stringify(call.state.input || ''));
+    } catch { return false; }
+  };
   return {
-    list({ since, programs }) {
+    list({ since, programs, now }) {
       const open = programs.open('opencode');
       const busy = '(time_compacting is not null or coalesce(time_busy, 0) > coalesce(time_idle, 0))';
       // A conversation is still working while a subagent it started is, even after its own turn ended.
-      return query(db, `select id, title, slug, directory, time_updated, ${busy} or id in (select parent_id from session_v2 where parent_id is not null and ${busy}) as busy
+      return query(db, `select id, title, slug, directory, time_updated, ${busy} as busy, id in (select parent_id from session_v2 where parent_id is not null and ${busy}) as helped
         from session_v2 where parent_id is null and time_archived is null and time_updated >= ? order by time_updated desc`, since).map((r) => ({
         id: r.id, title: r.title || r.slug, cwd: plainPath(r.directory), updated: r.time_updated, where: 'app',
-        status: open && r.busy ? 'running' : 'idle',
+        status: !open || !r.busy && !r.helped ? 'idle' : !r.helped && listening(r.id, now) ? 'standby' : 'running',
       }));
     },
     messages(id) {

@@ -146,6 +146,32 @@ test('Codex and Antigravity conversations that only wait are on standby', async 
   assert.ok(closed.sessions.every(s => s.status === 'idle'));
 });
 
+test('an opencode conversation that waits for the chat room is on standby', async t => {
+  const home = fakeHome(t), d = new DatabaseSync(path.join(home, '.local/share/opencode/opencode.db'));
+  d.exec(`create table session_message (id, session_id, type, seq, time_created, data); create table session_part (message_id, session_id, ordinal, type, time_created, data);`);
+  const add = (id, call, ago = 120000, child = false) => {
+    d.prepare("insert into session_v2 values (?, null, ?, '', 'C:/p', ?, 5, null, null, null)").run(id, id, NOW);
+    if (child) d.prepare("insert into session_v2 values (?, ?, '子', '', 'C:/p', ?, 5, null, null, null)").run(id + '_c', id, NOW);
+    for (const [seq, data] of [[1, {name:'read', state:{status:'completed'}}], [2, call]]) {
+      d.prepare("insert into session_message values (?, ?, 'assistant', ?, 1, '{}')").run(id + seq, id, seq);
+      d.prepare("insert into session_part values (?, ?, 0, 'tool', ?, ?)").run(id + seq, id, NOW - ago, JSON.stringify(data));
+    }
+  };
+  const script = status => ({name:'execute', state:{status, input:{code:'await o.wait_for_messages({room:"room-4"})'}}});
+  add('ses_wait', script('running'));
+  add('ses_tool', {name:'ai-pixel-office_wait_for_messages', state:{status:'running', input:{}}});
+  add('ses_new', script('running'), 5000);
+  add('ses_done', script('completed'));
+  add('ses_work', {name:'shell', state:{status:'running', input:{command:'npm test'}}});
+  add('ses_help', script('running'), 120000, true);
+  d.close();
+  const {sessions, errors} = await make(home).list(24), find = id => sessions.find(s => s.id === id);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(['ses_wait', 'ses_tool', 'ses_new', 'ses_done', 'ses_work', 'ses_help'].map(id => find(id).status),
+    ['standby', 'standby', 'running', 'running', 'running', 'running']);
+  assert.match(find('ses_wait').send.hint, /聊天室點名/);
+});
+
 test('only a closed terminal conversation of Claude moves to the desktop app, and it is seen to arrive', async t => {
   const home = fakeHome(t), jobs = [], folders = [];
   let arrives = false;

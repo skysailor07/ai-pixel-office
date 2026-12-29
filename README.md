@@ -54,7 +54,7 @@ dotnet publish native -c Release -o native/app
   | Antigravity 桌面版 | 只打開 Antigravity | 請自己在裡面點那個對話，畫面會寫是哪一個 |
   | Antigravity 終端機版（`agy`） | 在終端機開新分頁繼續 | 正在背景執行時不能開 |
 
-  「背景待命」是對話還開著、但只是在等，例如在等聊天室訊息，不算在「執行中」的數量裡。Claude 和 Antigravity 是這一輪做完了，但留了指令在背景跑，或正在用聊天室工具等訊息；Codex 是停在「等待」超過一分鐘，看不出是在等聊天室還是在等跑很久的指令。待命時 Codex 可以傳文字（會排隊），Claude 和 Antigravity 不能傳。Claude 的背景子代理和排程喚醒認不出來，會照一般閒置顯示。
+  「背景待命」是對話還開著、但只是在等，例如在等聊天室訊息，不算在「執行中」的數量裡。Claude 和 Antigravity 是這一輪做完了，但留了指令在背景跑，或正在用聊天室工具等訊息；Codex 是停在「等待」超過一分鐘，看不出是在等聊天室還是在等跑很久的指令；opencode 是用聊天室工具等訊息超過一分鐘。待命時 Codex 可以傳文字（會排隊），Claude 和 Antigravity 不能傳。Claude 的背景子代理和排程喚醒認不出來，會照一般閒置顯示。
 
   **搬到桌面 App**：已經關閉的 Claude 終端機對話會多一個按鈕，按兩次就用官方的 [`claude --desktop --resume`](https://code.claude.com/docs/en/cli-reference) 搬到 Claude 桌面 App 的側欄。會短暫開一個終端機分頁。搬過去後就算桌面版對話，不能再從這裡傳訊息。
 

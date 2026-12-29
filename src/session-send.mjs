@@ -39,7 +39,7 @@ export function sendRule(s) {
     if (s.pid || busy) return { blocked: '這個對話正開在電腦的終端機視窗裡，再接一次會弄亂紀錄。請到那個視窗輸入，或先關掉它。' };
     return { hint: `會在背景接續這個對話，${alone}`, images: true };
   }
-  const queued = '正在執行，這則會排隊，等目前的工作做完才送出。';
+  const queued = s.status === 'standby' ? '正在等聊天室的訊息，這則會排隊，可能要等一陣子。要它馬上看到，請到聊天室點名它。' : '正在執行，這則會排隊，等目前的工作做完才送出。';
   if (s.tool === 'codex') return busy ? { hint: queued + CODEX_TEXT_ONLY } : { hint: `對話沒有開著時會在背景執行，${alone}`, images: true };
   return { hint: busy ? queued : '', images: true };
 }
