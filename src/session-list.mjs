@@ -113,13 +113,28 @@ function cached(work) {
   };
 }
 
+// Claude runs each command in a shell that carries one of these marks. Its MCP servers and own helpers do not have them.
+const CLAUDE_SHELL = '[.]claude[\\\\/]shell-snapshots|__CLAUDE_|__claudeCode';
+// The command lines are only compared inside this query; what comes back is number, parent, whether it matched, and name.
+const PROGRAM_QUERY = `$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CommandLine |
+  ForEach-Object { '{0},{1},{2},{3}' -f $_.ProcessId, $_.ParentProcessId, [int]($_.CommandLine -match '${CLAUDE_SHELL}'), $_.Name }`;
+
+/** `names`: every program by its number. `shells`: the numbers of the programs that have a Claude command running directly under them. */
+export function readPrograms(text) {
+  const names = new Map(), shells = new Set();
+  for (const [, pid, parent, marked, name] of text.matchAll(/^(\d+),(\d+),([01]),(.+?)\r?$/gm)) {
+    names.set(Number(pid), name.toLowerCase());
+    if (marked === '1' && /^(bash|sh|cmd|powershell|pwsh)\.exe$/i.test(name)) shells.add(Number(parent));
+  }
+  return { names, shells };
+}
+
 function runningPrograms() {
   return new Promise((resolve, reject) => {
-    execFile('tasklist.exe', ['/fo', 'csv', '/nh'], { windowsHide: true, maxBuffer: 8 * 1024 * 1024, timeout: 60000 }, (err, stdout) => {
-      if (err) return reject(new Error('無法讀取執行中的程式'));
-      const programs = new Map();
-      for (const [, name, pid] of stdout.matchAll(/^"([^"]+)","(\d+)"/gm)) programs.set(Number(pid), name.toLowerCase());
-      resolve(programs);
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PROGRAM_QUERY], { windowsHide: true, maxBuffer: 8 * 1024 * 1024, timeout: 60000 }, (err, stdout) => {
+      const found = err ? null : readPrograms(stdout);
+      if (!found?.names.size) return reject(new Error('無法讀取執行中的程式'));
+      resolve(found);
     });
   });
 }
@@ -238,9 +253,11 @@ function claudeReader(home) {
           continue;
         }
         const app = known.find((k) => k.sessionId === s.hostSessionId);
+        // Its turn is over, but a command it left running (such as listening to the chat room) will wake it up again.
+        const resting = programs.leftRunning(s.pid, s.statusUpdatedAt) ? 'standby' : 'idle';
         out.push({
           id: s.sessionId, title: app?.title || s.name, cwd: s.cwd, updated: Math.max(s.updatedAt || s.startedAt || 0, files.has(s.sessionId) ? mtime(files.get(s.sessionId)) : 0),
-          status: s.status === 'idle' || !s.status ? 'idle' : /wait|input|permission/.test(s.status) ? 'waiting' : 'running',
+          status: s.status === 'idle' || !s.status ? resting : /wait|input|permission/.test(s.status) ? 'waiting' : 'running',
           where: s.entrypoint === 'cli' ? 'terminal' : 'app', host: s.hostSessionId, pid: s.entrypoint === 'cli' ? s.pid : undefined,
         });
       }
@@ -434,21 +451,24 @@ function openAntigravity() {
 export function createSessionList({ dataDir, home = os.homedir(), programs = runningPrograms, exists = processExists, patience = 1000, link = openLink, focus = focusTerminal,
   antigravity = openAntigravity, terminal = openTerminal, api = opencodeApi, now = Date.now, ...sending }) {
   const readers = { antigravity: antigravityReader(home), claude: claudeReader(home), codex: codexReader(home), opencode: opencodeReader(home) };
-  let names = null, namesAt = 0, asking = null;
+  let seen = null, seenAt = 0, asking = null;
   /** Windows can take many seconds to name its programs when the computer is busy, so never hold the list up for that. */
   async function currentPrograms() {
-    if (!asking && (!names || now() - namesAt > 10000)) {
-      asking = programs().then((value) => { names = value; namesAt = now(); }).catch(() => {}).finally(() => { asking = null; });
+    if (!asking && (!seen || now() - seenAt > 10000)) {
+      const at = now();
+      asking = programs().then((value) => { seen = value; seenAt = at; }).catch(() => {}).finally(() => { asking = null; });
     }
-    if (asking && !names) {
+    if (asking && !seen) {
       let timer;
       await Promise.race([asking, new Promise((resolve) => { timer = setTimeout(resolve, patience); })]);
       clearTimeout(timer);
     }
-    const known = names; // until the names are in, trust what the tools wrote themselves
+    const known = seen?.names, shells = seen?.shells, at = seenAt; // until the names are in, trust what the tools wrote themselves
     return {
       has: (pid, name) => exists(pid) && (known?.get(pid) ?? name).startsWith(name),
       open: (name) => !known || [...known.values()].some((p) => p.startsWith(name)),
+      // A command seen before the turn ended may have been part of that turn, so that says nothing yet.
+      leftRunning: (pid, since = 0) => Boolean(shells?.has(pid)) && at >= since,
     };
   }
   const reader = (tool, id) => {
@@ -480,7 +500,7 @@ export function createSessionList({ dataDir, home = os.homedir(), programs = run
         for (const s of source.list(context)) { const whole = complete(tool, s); sessions.push({ ...whole, send: sendRule(whole) }); }
       } catch (err) { errors.push(`${APPS[tool]}：${err.message}`); }
     }
-    const rank = (s) => (s.status === 'idle' ? 1 : 0);
+    const rank = (s) => (s.status === 'idle' ? 2 : s.status === 'standby' ? 1 : 0);
     return { sessions: sessions.sort((a, b) => rank(a) - rank(b) || b.updated - a.updated), errors };
   }
 

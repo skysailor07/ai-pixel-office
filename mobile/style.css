@@ -157,6 +157,7 @@ h2{font:15px/1.4 var(--pixel);color:var(--accent);margin:0 4px 12px}
 .session em{flex:none;font-style:normal}
 .session.running em{color:var(--good)}
 .session.waiting em{color:var(--accent)}
+.session.standby em{color:#58a6ff}
 .sheet article>canvas{width:36px;height:36px}
 .none{color:var(--muted);text-align:center;margin:28px 12px}
 #talk-pictures{flex:none;padding:10px 2px 2px}

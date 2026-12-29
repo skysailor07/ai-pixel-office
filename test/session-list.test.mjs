@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {fileURLToPath} from 'node:url';
-import {createSessionList} from '../src/session-list.mjs';
+import {createSessionList, readPrograms} from '../src/session-list.mjs';
 import {agyJob, claudeJob, cleanEnv, codexJob, runHidden} from '../src/session-send.mjs';
 
 const NOW = Date.parse('2026-12-29T12:00:00Z'), MIN = 60000;
@@ -64,7 +64,7 @@ function fakeHome(t) {
 }
 
 const PROGRAMS = new Map([[1, 'claude.exe'], [2, 'claude.exe'], [3, 'claude.exe'], [4, 'notepad.exe'], [5, 'codex.exe'], [6, 'opencode-cli.exe'], [7, 'antigravity.exe']]);
-const make = (home, extra) => createSessionList({dataDir:home, home, now:() => NOW, programs:async () => PROGRAMS, exists:pid => PROGRAMS.has(pid), ...extra});
+const make = (home, extra) => createSessionList({dataDir:home, home, now:() => NOW, programs:async () => ({names:PROGRAMS, shells:new Set()}), exists:pid => PROGRAMS.has(pid), ...extra});
 
 test('lists only real conversations, with the right state', async t => {
   const home = fakeHome(t), {sessions, errors} = await make(home).list(24);
@@ -79,8 +79,30 @@ test('lists only real conversations, with the right state', async t => {
   assert.equal(get('ag-1').cwd, 'C:\\Users\\x\\my app');
   const firstIdle = sessions.findIndex(s => s.status === 'idle');
   assert.ok(sessions.slice(firstIdle).every(s => s.status === 'idle'));
-  const closed = await make(home, {programs:async () => new Map(), exists:() => false}).list(24);
+  const closed = await make(home, {programs:async () => ({names:new Map(), shells:new Set()}), exists:() => false}).list(24);
   assert.ok(closed.sessions.every(s => s.status === 'idle'));
+});
+
+test('a Claude conversation that left a command running is on standby, and still takes no text', async t => {
+  const home = fakeHome(t);
+  const live = (pid, extra) => fs.writeFileSync(path.join(home, `.claude/sessions/${pid}.json`),
+    JSON.stringify({pid, sessionId:'c-' + pid, cwd:'C:\\p', entrypoint:'claude-desktop', hostSessionId:'local_' + pid, status:'idle', name:'n', updatedAt:NOW - 72 * 60 * MIN, ...extra}));
+  live(11); live(12, {status:'busy'}); live(13); live(14, {entrypoint:'opencode'}); live(15, {statusUpdatedAt:NOW + 1}); live(16); live(17, {entrypoint:'cli'});
+  const names = new Map([...PROGRAMS, ...[11, 12, 13, 14, 15, 17].map(pid => [pid, 'claude.exe'])]); // 16 has ended
+  const {sessions} = await make(home, {exists:pid => names.has(pid), programs:async () => ({names, shells:new Set([1, 2, 11, 12, 14, 15, 16, 17])})}).list(24);
+  const state = id => sessions.find(s => s.id === id)?.status;
+  assert.deepEqual(['c-11', 'c-12', 'c-13', 'c-14', 'c-15', 'c-16', 'c-17', 'c-app', 'c-term'].map(state),
+    ['standby', 'running', 'idle', undefined, 'idle', undefined, 'standby', 'running', 'standby']);
+  assert.match(sessions.find(s => s.id === 'c-11').send.blocked, /桌面版/);
+  for (const id of ['c-17', 'c-term']) assert.match(sessions.find(s => s.id === id).send.blocked, /終端機/);
+  const order = sessions.map(s => (s.status === 'idle' ? 2 : s.status === 'standby' ? 1 : 0));
+  assert.deepEqual(order, order.toSorted());
+});
+
+test('only a shell that Claude started for a command counts as a command left running', () => {
+  const {names, shells} = readPrograms('10,1,0,claude.exe\r\n11,10,0,node.exe\r\n12,10,0,powershell.exe\r\n20,1,0,Claude.exe\r\n21,20,1,bash.exe\r\n22,21,1,bash.exe\r\n30,1,1,notepad.exe\r\n');
+  assert.equal(names.get(20), 'claude.exe');
+  assert.deepEqual([...shells], [20, 21]);
 });
 
 test('a busy computer that cannot name its programs does not hold up the list', async t => {
@@ -243,7 +265,7 @@ const PLUS = new Map([...PROGRAMS, [8, 'agy.exe']]);
 test('agy conversations are listed beside those of the app, take text and pictures, and open in a terminal', async t => {
   const home = fakeHome(t), shown = withAgy(home), agy = worker(), windows = [];
   inFolder(t, home);
-  const hub = make(home, {pause:1, programs:async () => PLUS, run:agy.run, terminal:async j => windows.push(j), antigravity:async () => {},
+  const hub = make(home, {pause:1, programs:async () => ({names:PLUS, shells:new Set()}), run:agy.run, terminal:async j => windows.push(j), antigravity:async () => {},
     jobs:{antigravity:(s, text, images) => ({args:[s.id, text, images.length]})}});
   const rules = Object.fromEntries((await hub.list(24)).sessions.filter(s => s.tool === 'antigravity').map(s => [s.id, [s.where, s.status, s.send]]));
   assert.deepEqual(rules['agy-1'].slice(0, 2), ['terminal', 'idle']);

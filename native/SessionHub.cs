@@ -23,9 +23,10 @@ public sealed class SessionView(SessionInfo info) : INotifyPropertyChanged
     public string AppName => Info.Tool switch { "antigravity" => "Antigravity", "claude" => "Claude", "codex" => "Codex", _ => "opencode" } + (Info.Where == "terminal" ? "（終端機）" : "");
     public Brush AppColor => PixelArt.Palette[Info.Tool switch { "antigravity" => 'B', "claude" => 'O', "codex" => 'G', _ => 'W' }];
     public string Folder => Path.GetFileName(Info.Cwd.TrimEnd('\\'));
-    public string Group => Info.Status == "idle" ? "最近 24 小時" : "執行中";
-    public string StatusText => Info.Status switch { "running" => "執行中", "waiting" => "等你回覆", _ => Ago };
-    public Brush StatusColor => PixelArt.Palette[Info.Status switch { "running" => 'G', "waiting" => 'Y', _ => 'L' }];
+    public string Group => GroupOf(Info);
+    public static string GroupOf(SessionInfo s) => s.Status switch { "idle" => "最近 24 小時", "standby" => "背景待命", _ => "執行中" };
+    public string StatusText => Info.Status switch { "running" => "執行中", "waiting" => "等你回覆", "standby" => "背景待命", _ => Ago };
+    public Brush StatusColor => PixelArt.Palette[Info.Status switch { "running" => 'G', "waiting" => 'Y', "standby" => 'B', _ => 'L' }];
     public string Details => string.Join(" · ", new[] { AppName, Info.Cwd, "最後活動 " + Ago }.Where(s => s != ""));
     string Ago
     {
@@ -274,7 +275,7 @@ public partial class MainWindow
             var result = await client.GetSessionsAsync();
             sessions = result.Sessions;
             SessionEmpty.Text = "最近 24 小時沒有對話";
-            var running = sessions.Count(s => s.Status != "idle");
+            var running = sessions.Count(s => SessionView.GroupOf(s) == "執行中");
             SessionCount.Text = running == 0 ? "" : $"{running} 個執行中";
             SessionError.Text = string.Join("\n", result.Errors);
             if (!HubOpen) return;
@@ -295,7 +296,7 @@ public partial class MainWindow
         var wanted = sessions.Where(s => sessionTool == "" || s.Tool == sessionTool).ToList();
         SessionEmpty.Visibility = wanted.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         // Rebuild only when the order changes, so reading and clicking are not disturbed by every refresh.
-        if (wanted.Select(s => (s.Tool, s.Id, s.Status == "idle")).SequenceEqual(sessionViews.Select(v => (v.Info.Tool, v.Info.Id, v.Info.Status == "idle"))))
+        if (wanted.Select(s => (s.Tool, s.Id, SessionView.GroupOf(s))).SequenceEqual(sessionViews.Select(v => (v.Info.Tool, v.Info.Id, v.Group))))
         {
             for (var i = 0; i < wanted.Count; i++) sessionViews[i].Update(wanted[i]);
         }

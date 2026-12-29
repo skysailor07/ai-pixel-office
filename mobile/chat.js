@@ -561,7 +561,8 @@ function ago(time) {
   const minutes = Math.floor((Date.now() - time) / 60000);
   return minutes < 1 ? '剛剛' : minutes < 60 ? minutes + ' 分鐘前' : Math.floor(minutes / 60) + ' 小時前';
 }
-const statusOf = s => s.status === 'running' ? '執行中' : s.status === 'waiting' ? '等你回覆' : ago(s.updated);
+const statusOf = s => s.status === 'running' ? '執行中' : s.status === 'waiting' ? '等你回覆' : s.status === 'standby' ? '背景待命' : ago(s.updated);
+const groupOf = s => s.status === 'idle' ? '最近 24 小時' : s.status === 'standby' ? '背景待命' : '執行中';
 
 $('#session-tools').append(...[['', '全部'], ...Object.entries(apps).map(([id, [name]]) => [id, name])].map(([id, name]) => {
   const button = element('button', '', name);
@@ -577,7 +578,7 @@ $('#session-tools').append(...[['', '全部'], ...Object.entries(apps).map(([id,
 
 function renderSessions() {
   if (!sessions) return;
-  const running = sessions.filter(s => s.status !== 'idle').length;
+  const running = sessions.filter(s => groupOf(s) === '執行中').length;
   $('#sessions b').textContent = running || '';
   $('#sessions').setAttribute('aria-label', '所有 Session' + (running ? `，${running} 個執行中` : ''));
   const wanted = sessions.filter(s => !onlyTool || s.tool === onlyTool);
@@ -586,7 +587,8 @@ function renderSessions() {
   if (sessionList.dataset.key === key) return;
   sessionList.dataset.key = key;
   const nodes = [];
-  for (const [name, group] of [['執行中', wanted.filter(s => s.status !== 'idle')], ['最近 24 小時', wanted.filter(s => s.status === 'idle')]]) {
+  for (const name of ['執行中', '背景待命', '最近 24 小時']) {
+    const group = wanted.filter(s => groupOf(s) === name);
     if (!group.length) continue;
     nodes.push(element('div', 'day', name + ' ' + group.length), ...group.map(sessionRow));
   }

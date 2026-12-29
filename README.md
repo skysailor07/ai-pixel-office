@@ -44,13 +44,15 @@ dotnet publish native -c Release -o native/app
   | Gemini | 背景執行 Antigravity 的官方指令 [`agy`](https://antigravity.google/docs/cli/headless/)，不開視窗 | 要先[安裝 agy](https://antigravity.google/docs/install/) 並登入，也要照下面設定 MCP。事先只放行聊天室的工具，其他照你在 Antigravity 的設定。等訊息時也會用方案的額度，不用時請說「@gemini 停」 |
   | opencode | opencode 的新 session | 可以在 opencode 桌面版看到並接手 |
 
-- **所有 Session**：按左上角的「所有 Session」，會列出這台電腦上 Antigravity、Claude、Codex、opencode 正在執行和最近 24 小時的對話。按一下看內容，按兩下或按「開啟」就會切到那個 App 的那個對話。清單和內容只讀取各工具自己的紀錄，不會改動。對話裡的圖片（你傳的、AI 傳的、AI 用工具看的）會顯示縮圖，按一下放大；原檔已經刪掉或在網路上的圖片看不到。
+- **所有 Session**：按左上角的「所有 Session」，會列出這台電腦上 Antigravity、Claude、Codex、opencode 正在執行、背景待命和最近 24 小時的對話。按一下看內容，按兩下或按「開啟」就會切到那個 App 的那個對話。清單和內容只讀取各工具自己的紀錄，不會改動。對話裡的圖片（你傳的、AI 傳的、AI 用工具看的）會顯示縮圖，按一下放大；原檔已經刪掉或在網路上的圖片看不到。
 
   | 工具 | 怎麼開 | 要注意的事 |
   |---|---|---|
   | Claude、Codex、opencode | App 的連結 | 在終端機執行中的 Claude、Codex 會切到那個視窗；已結束的終端機版 Claude 會開新分頁繼續 |
   | Antigravity 桌面版 | 只打開 Antigravity | 請自己在裡面點那個對話，畫面會寫是哪一個 |
   | Antigravity 終端機版（`agy`） | 在終端機開新分頁繼續 | 正在背景執行時不能開 |
+
+  「背景待命」是 Claude 這一輪已經做完，但留了指令在背景跑（例如在等聊天室訊息），指令結束時它會自己接著做。不算在「執行中」的數量裡，也不能從這裡傳訊息。背景的子代理和排程喚醒認不出來，會照一般閒置顯示。
 
   子代理、opencode 在背後開的 Claude、用指令跑的背景程序不會列出來。Codex 超過 15 分鐘沒有動靜會算閒置。程式在 `src/session-list.mjs`。
 - **傳文字和圖片給現有對話**：在「所有 Session」選一個對話，在內容下方輸入，按 Enter 送出、Shift+Enter 換行。文字最多 4000 字。圖片可以按 Ctrl+V 貼上、拖進視窗或按迴紋針選取，一次最多 6 張，每張 20 MB 以內，可以不加文字。失敗時文字和圖片都會留著並顯示原因。
