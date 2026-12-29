@@ -99,6 +99,53 @@ test('a Claude conversation that left a command running is on standby, and still
   assert.deepEqual(order, order.toSorted());
 });
 
+test('Codex and Antigravity conversations that only wait are on standby', async t => {
+  const home = fakeHome(t), at = min => new Date(NOW - min * MIN).toISOString();
+  const call = (min, name, args) => ({timestamp:at(min), type:'response_item', payload:{type:'function_call', name, arguments:JSON.stringify(args)}});
+  const add = (id, silent, ...items) => {
+    const file = path.join(home, 'r', id + '.jsonl');
+    fs.writeFileSync(file, jsonl([{type:'event_msg', payload:{type:'task_started'}}, ...items, {type:'event_msg', payload:{type:'token_count'}}]));
+    fs.utimesSync(file, (NOW - silent * MIN) / 1000, (NOW - silent * MIN) / 1000);
+    const d = new DatabaseSync(path.join(home, '.codex/state_5.sqlite'));
+    d.prepare("insert into threads values (?, ?, '', 'C:\\p', 'vscode', ?, ?, 0)").run(id, id, file, NOW - silent * MIN);
+    d.close();
+  };
+  const hour = {cell_id:'6', yield_time_ms:3600000};
+  add('w-long', 40, call(40, 'wait', hour));
+  add('w-dead', 70, call(70, 'wait', hour));
+  add('w-chat', 2, call(2, 'mcp__ai-pixel-office__wait_for_messages', {timeout_seconds:120}));
+  add('w-short', 0, call(0.5, 'wait', {yield_time_ms:1000}));
+  add('w-back', 0, call(5, 'wait', hour), {timestamp:at(0), type:'response_item', payload:{type:'function_call_output', output:'x'}});
+  add('w-work', 5, call(5, 'exec', {cmd:'build'}));
+  add('w-done', 5, call(5, 'wait', hour), {type:'event_msg', payload:{type:'task_complete'}});
+
+  const d = new DatabaseSync(path.join(home, '.gemini/antigravity/conversation_summaries.db'));
+  const put = (id, status, busy, last) => {
+    d.prepare("insert into conversation_summaries values (?, ?, '', ?, ?, '2026-12-29 11:50:00+00:00', '[]', 0, '')").run(id, id, status, busy);
+    const logs = path.join(home, '.gemini/antigravity/brain', id, '.system_generated/logs');
+    fs.mkdirSync(logs, {recursive:true});
+    fs.writeFileSync(path.join(logs, 'transcript.jsonl'), jsonl([{type:'USER_INPUT', content:'x'}, ...last]));
+  };
+  const listen = {type:'PLANNER_RESPONSE', tool_calls:[{name:'call_mcp_tool', args:{ToolName:'"wait_for_messages"'}}]};
+  put('g-chat', 'CASCADE_RUN_STATUS_RUNNING', 1, [listen]);
+  put('g-woke', 'CASCADE_RUN_STATUS_RUNNING', 1, [listen, {type:'GENERIC', content:'x'}]);
+  put('g-task', 'CASCADE_RUN_STATUS_IDLE', 1, []);
+  put('g-done', 'CASCADE_RUN_STATUS_IDLE', 0, []);
+  d.close();
+
+  const {sessions, errors} = await make(home).list(24), state = Object.fromEntries(sessions.map(s => [s.id, s.status]));
+  assert.deepEqual(errors, []);
+  assert.deepEqual(['w-long', 'w-dead', 'w-chat', 'w-short', 'w-back', 'w-work', 'w-done'].map(id => state[id]),
+    ['standby', 'idle', 'standby', 'running', 'running', 'running', 'idle']);
+  assert.deepEqual(['g-chat', 'g-woke', 'g-task', 'g-done'].map(id => state[id]), ['standby', 'running', 'standby', 'idle']);
+  // Codex queues what is sent meanwhile; pictures have to wait.
+  const rule = sessions.find(s => s.id === 'w-long').send;
+  assert.deepEqual([rule.blocked, rule.images], [undefined, undefined]);
+  assert.match(rule.hint, /排隊/);
+  const closed = await make(home, {programs:async () => ({names:new Map(), shells:new Set()}), exists:() => false}).list(24);
+  assert.ok(closed.sessions.every(s => s.status === 'idle'));
+});
+
 test('only a shell that Claude started for a command counts as a command left running', () => {
   const {names, shells} = readPrograms('10,1,0,claude.exe\r\n11,10,0,node.exe\r\n12,10,0,powershell.exe\r\n20,1,0,Claude.exe\r\n21,20,1,bash.exe\r\n22,21,1,bash.exe\r\n30,1,1,notepad.exe\r\n');
   assert.equal(names.get(20), 'claude.exe');

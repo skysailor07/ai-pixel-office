@@ -293,6 +293,13 @@ function codexReader(home) {
     }
     return false;
   });
+  /** When the last thing in the log is a call that only waits and has no answer yet: since when, and until when that can last. */
+  const waiting = cached((file) => {
+    const last = lastLines(file, 256 * 1024).findLast(({ value }) => value.type === 'response_item')?.value, call = last?.payload, asked = call?.arguments ?? call?.input ?? '';
+    if (!/^(function|custom_tool)_call$/.test(call?.type || '') || (call.name !== 'wait' && !/wait_for_messages/.test(call.name + asked))) return null;
+    const since = Date.parse(last.timestamp) || 0;
+    return { since, until: since + Math.max(HOUR / 4, (Number(/"yield_time_ms"\s*:\s*(\d+)/.exec(asked)?.[1]) || 0) + HOUR / 12) };
+  });
   const pictures = (list) => (Array.isArray(list) ? list : []).filter((c) => c?.type === 'input_image').map((c) => dataUrl(c.image_url));
   const textIn = (p) => (p.content || []).map((c) => c.text || '').filter((t) => t && !isInjected(t.trim()) && !/^(<image\b[^>]*>|<\/image>)$/.test(t.trim())).join('\n');
   /** What one entry shows: pictures in a message, made by Codex, or looked at with a tool. */
@@ -324,9 +331,12 @@ function codexReader(home) {
       return query(db(), `select id, name, title, cwd, source, rollout_path, updated_at_ms from threads
         where archived = 0 and source in ('vscode', 'cli') and updated_at_ms >= ? order by updated_at_ms desc`, since).map((r) => {
         const file = plainPath(r.rollout_path), written = mtime(file);
-        // A turn cut off by a crash never gets its end marker, so silence for this long counts as stopped.
-        const running = open && written > now - HOUR / 4 && turnOpen(file);
-        return { id: r.id, title: r.name || r.title, cwd: plainPath(r.cwd), updated: Math.max(r.updated_at_ms, written), status: running ? 'running' : 'idle', where: r.source === 'cli' ? 'terminal' : 'app' };
+        const wait = open && written && turnOpen(file) ? waiting(file) : null;
+        // A turn cut off by a crash never gets its end marker, so silence for this long counts as stopped, unless it said it would wait longer.
+        const running = open && written && (written > now - HOUR / 4 || (wait && now < wait.until)) && turnOpen(file);
+        // Short waits are part of ordinary work.
+        const status = !running ? 'idle' : wait && now - wait.since > HOUR / 60 ? 'standby' : 'running';
+        return { id: r.id, title: r.name || r.title, cwd: plainPath(r.cwd), updated: Math.max(r.updated_at_ms, written), status, where: r.source === 'cli' ? 'terminal' : 'app' };
       });
     },
   };
@@ -385,6 +395,7 @@ function antigravityStore(home, name, where, program) {
     try { return fileURLToPath(new URL(decodeURIComponent(parse(uris)[0]).replace(/[%#?]/g, encodeURIComponent)), { windows: true }); } catch { return ''; }
   };
   const words = (l) => l.content || l.response || '';
+  const logFile = (id) => path.join(dir, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl');
   const asked = (l) => /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/.exec(words(l))?.[1] ?? words(l);
   const NAMED = /@"([^"\n]+)"/g;
   const named = (text) => [...text.matchAll(NAMED)].map((m) => localPicture(m[1])).filter(Boolean);
@@ -398,7 +409,7 @@ function antigravityStore(home, name, where, program) {
     return (Array.isArray(l.media) ? l.media : []).map((m) => localPicture(String(m?.uri || ''))).filter((f) => f && path.resolve(f).toLowerCase().startsWith(own.toLowerCase())).map((file) => ({ path: file }));
   }
   const log = logReader({
-    fileOf: (id) => path.join(dir, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl'),
+    fileOf: logFile,
     find: (l, id) => (Number.isInteger(l.step_index) ? numbered(l.step_index, sources(l, id)) : new Map()),
     read(l, _before, id) {
       const time = Date.parse(l.created_at) || 0, text = words(l), keys = Number.isInteger(l.step_index) ? sources(l, id).map((_, i) => `${l.step_index}.${i}`) : [];
@@ -408,6 +419,17 @@ function antigravityStore(home, name, where, program) {
       return [{ role: 'assistant', text: withoutPictures(text), time, ...images }, ...(l.tool_calls?.length ? [{ role: 'tool', tools: l.tool_calls.map((t) => t.name), time }] : [])];
     },
   });
+  /** Its turn goes on, but all it does is listen to the chat room. */
+  const listening = cached((file) => {
+    const last = lastLines(file, 256 * 1024).at(-1)?.value;
+    return last?.type === 'PLANNER_RESPONSE' && /wait_for_messages/.test(JSON.stringify(last.tool_calls || ''));
+  });
+  function state(r) {
+    if (/WAIT/.test(r.status)) return 'waiting';
+    // The turn is over, but something it started in the background will wake it up again.
+    if (!r.status || /IDLE|UNSPECIFIED/.test(r.status)) return r.not_fully_idle ? 'standby' : 'idle';
+    try { return listening(logFile(r.conversation_id)) ? 'standby' : 'running'; } catch { return 'running'; }
+  }
   return {
     ...log,
     has: (id) => fs.existsSync(path.join(dir, 'brain', id)),
@@ -417,7 +439,7 @@ function antigravityStore(home, name, where, program) {
         from conversation_summaries where killed = 0 and parent_conversation_id = ''`).map((r) => ({
         id: r.conversation_id, title: r.title || r.preview, cwd: plainPath(folder(r.workspace_uris)), where,
         updated: Date.parse(r.last_modified_time.replace(' ', 'T')) || 0,
-        status: !open ? 'idle' : /WAIT/.test(r.status) ? 'waiting' : (r.status && !/IDLE|UNSPECIFIED/.test(r.status)) || r.not_fully_idle ? 'running' : 'idle',
+        status: open ? state(r) : 'idle',
       })).filter((s) => s.updated >= since || s.status !== 'idle');
     },
   };
