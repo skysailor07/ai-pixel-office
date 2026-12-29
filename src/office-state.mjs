@@ -167,6 +167,16 @@ const HUMAN_TYPING_MS = 5 * 1000;
 const AGENT_REPLY_MS = 3 * 60 * 1000;
 // Listeners re-call wait in a loop; the grace period stops the badge flickering between calls.
 const LISTEN_GRACE_MS = 15 * 1000;
+// An AI that was in a room but has not been heard of for this long is no longer listed there.
+const MEMBER_MS = 24 * 60 * 60 * 1000;
+const MAX_HELPERS = 9;
+const HELPER_HAIR = ['#7c2d12', '#facc15', '#9ca3af', '#be185d', '#0e7490', '#4d7c0f', '#6d28d9', '#f5f5f4'];
+
+/** "claude-2" is a second Claude. Returns { base, number }, or null for any other id. */
+export function helperOf(id) {
+  const m = /^([a-z]+)-([2-9])$/.exec(id);
+  return m && { base: m[1], number: Number(m[2]) };
+}
 
 function extractMentions(text) {
   const matches = text.match(/@([a-zA-Z0-9_-]+)/g) || [];
@@ -186,6 +196,8 @@ function newRoom(id, name, projectPath = '') {
       updatedAt: Date.now(),
     },
     tasks: [],
+    // AI id → when it was last heard of in this room.
+    members: {},
   };
 }
 
@@ -231,8 +243,11 @@ export class OfficeState extends EventEmitter {
     }
     for (const room of rooms) {
       const base = newRoom(room.id, room.name, room.projectPath);
+      // Rooms from before the member list: whoever talked there was in it.
+      const spoke = Object.fromEntries((room.messages || []).filter((m) => m.senderId !== 'you' && m.senderId !== 'system').map((m) => [m.senderId, m.timestamp]));
       this.rooms.set(room.id, {
         ...base,
+        members: spoke,
         ...room,
         projectPath: room.projectPath || '',
         messages: room.messages || [],
@@ -385,6 +400,7 @@ export class OfficeState extends EventEmitter {
       if (!create) throw new Error(`Unknown agent "${id}". Call join_office first.`);
       const palette = ['#c084fc', '#f472b6', '#22d3ee', '#a3e635'];
       const color = palette[Object.keys(this.agents).length % palette.length];
+      const helper = helperOf(id), like = helper && this.agents[helper.base];
       this.agents[id] = {
         id,
         name: overrides.name || id.charAt(0).toUpperCase() + id.slice(1),
@@ -405,10 +421,12 @@ export class OfficeState extends EventEmitter {
         lastMessageAt: 0,
         lastSeenAt: Date.now(),
         room: LOBBY_ID,
+        // A helper looks like the AI it helps, with other hair.
+        ...(like && { name: `${like.name}-${helper.number}`, role: like.role, color: like.color, shirtColor: like.shirtColor, skinColor: like.skinColor, hairColor: HELPER_HAIR[helper.number - 2] }),
       };
     }
     const agent = this.agents[id];
-    if (overrides.name) agent.name = overrides.name;
+    if (overrides.name && !helperOf(id)) agent.name = overrides.name;
     if (overrides.role) agent.role = overrides.role;
     agent.lastSeenAt = Date.now();
     return agent;
@@ -422,10 +440,47 @@ export class OfficeState extends EventEmitter {
     if (taken) Object.assign(agent, this.pickZoneSpot('meeting', agent), { zone: 'meeting' });
   }
 
-  joinOffice(agentId, { displayName, role, roomId } = {}) {
+  /** Notes that an AI is in this room. */
+  welcome(room, id) {
+    if (!this.agents[id]?.isHuman) room.members[id] = Date.now();
+  }
+
+  /** Whether an AI belongs to a room: it was invited or took part, and not too long ago. */
+  isHere(room, id) {
+    return Object.hasOwn(room.members, id) && (this.isListening(id, room.id) || Date.now() - room.members[id] < MEMBER_MS);
+  }
+
+  /** Lists an AI in a room before it has connected. */
+  invite(room, id) {
+    this.ensureAgent(id, {}, { create: true });
+    this.welcome(room, id);
+    this.broadcast('agent_joined');
+  }
+
+  /** Reserves the next free number for one more AI of the same kind, such as claude-2. */
+  addHelper(room, base) {
+    this.ensureAgent(base, {}, { create: true });
+    for (let n = 2; n <= MAX_HELPERS; n++) {
+      const id = `${base}-${n}`;
+      if (this.isHere(room, id)) continue;
+      this.invite(room, id);
+      return id;
+    }
+    throw new Error(`這間已經有 ${MAX_HELPERS - 1} 個分身，不能再開了`);
+  }
+
+  /** Takes back an invitation that did not work out. */
+  uninvite(room, id) {
+    delete room.members[id];
+    this.broadcast('agent_joined');
+  }
+
+  /** auto: the program only connected; nobody asked it into the room. */
+  joinOffice(agentId, { displayName, role, roomId, auto = false } = {}) {
     const room = this.getRoom(roomId, agentId);
     const agent = this.ensureAgent(agentId, { name: displayName, role }, { create: true });
     this.enterRoom(agent, room);
+    if (!auto) this.welcome(room, agent.id);
     if (agent.detail === '等待 MCP 連線') {
       agent.detail = '已加入辦公室';
     }
@@ -518,23 +573,35 @@ export class OfficeState extends EventEmitter {
     return entry && entry.until > Date.now() && this.rooms.has(entry.roomId) ? entry.roomId : null;
   }
 
-  isListening(id) {
-    const entry = this.listeners.get(id);
-    return !!entry && (entry.count > 0 || Date.now() - entry.endedAt < LISTEN_GRACE_MS);
+  /** Whether a wait call is open: anywhere, or one that hears the given room. */
+  isListening(id, roomId) {
+    const open = (entry) => !!entry && (entry.count > 0 || Date.now() - entry.endedAt < LISTEN_GRACE_MS);
+    const waits = this.listeners.get(id);
+    if (!waits) return false;
+    return roomId ? open(waits.get(roomId)) || open(waits.get('*')) : [...waits.values()].some(open);
   }
 
-  describeAgents() {
+  /** The same AI may be in several rooms, so what it does in one says little about another. */
+  presenceIn(room, agent) {
+    if (this.isListening(agent.id, room.id)) return 'listening';
+    if (agent.room === room.id && !this.isListening(agent.id)) return this.presenceOf(agent);
+    return Date.now() - room.members[agent.id] < ACTIVE_MS ? 'busy' : 'offline';
+  }
+
+  /** With a room, also says who is in it (here) and how they are doing there. */
+  describeAgents(room) {
     const result = {};
     for (const [id, agent] of Object.entries(this.agents)) {
-      const presence = this.presenceOf(agent);
-      result[id] = { ...agent, presence, online: presence !== 'offline', typingRoom: this.typingRoomOf(id) };
+      const here = Boolean(room) && !agent.isHuman && this.isHere(room, id);
+      const presence = here ? this.presenceIn(room, agent) : this.presenceOf(agent);
+      result[id] = { ...agent, here, presence, online: presence !== 'offline', typingRoom: this.typingRoomOf(id) };
     }
     return result;
   }
 
   /** Call periodically: tells clients when someone went quiet. */
   refreshPresence() {
-    const key = Object.values(this.describeAgents()).map((a) => `${a.id}:${a.presence}:${a.typingRoom}`).join();
+    const key = [...this.rooms.values()].flatMap((r) => Object.values(this.describeAgents(r)).map((a) => `${r.id}:${a.id}:${a.here}:${a.presence}:${a.typingRoom}`)).join();
     if (key === this.presenceKey) return;
     this.presenceKey = key;
     this.broadcast('presence');
@@ -560,6 +627,7 @@ export class OfficeState extends EventEmitter {
     const room = source || this.getRoom(roomId, agentId);
     const agent = this.ensureAgent(agentId);
     this.enterRoom(agent, room);
+    this.welcome(room, agent.id);
     const msg = this.appendMessage(room, {
       senderId: agent.id,
       senderName: agent.name,
@@ -608,6 +676,7 @@ export class OfficeState extends EventEmitter {
     const wake = (messages) => {
       if (known) {
         this.agents[selfId].lastSeenAt = Date.now();
+        if (room) this.welcome(room, selfId);
         this.setTyping(selfId, messages.at(-1).roomId || LOBBY_ID);
       }
       return result(messages);
@@ -615,12 +684,17 @@ export class OfficeState extends EventEmitter {
     const existing = this.getMessagesSince(sinceMessageId, room).filter(matches);
     if (existing.length > 0) return Promise.resolve(wake(existing));
 
+    let waiting;
     if (known) {
       this.typing.delete(selfId);
-      const entry = this.listeners.get(selfId) || { count: 0, endedAt: 0 };
-      entry.count++;
-      this.listeners.set(selfId, entry);
-      if (room) this.enterRoom(this.agents[selfId], room);
+      waiting = this.listeners.get(selfId)?.get(room?.id || '*') || { count: 0, endedAt: 0 };
+      waiting.count++;
+      if (!this.listeners.has(selfId)) this.listeners.set(selfId, new Map());
+      this.listeners.get(selfId).set(room?.id || '*', waiting);
+      if (room) {
+        this.enterRoom(this.agents[selfId], room);
+        this.welcome(room, selfId);
+      }
       this.refreshPresence();
     }
 
@@ -632,9 +706,9 @@ export class OfficeState extends EventEmitter {
         this.off('room_deleted', onDeleted);
         signal?.removeEventListener('abort', onAbort);
         if (known) {
-          const entry = this.listeners.get(selfId);
-          entry.count--;
-          entry.endedAt = Date.now();
+          waiting.count--;
+          waiting.endedAt = Date.now();
+          if (room) this.welcome(room, selfId);
         }
         settle();
       };
@@ -709,7 +783,7 @@ export class OfficeState extends EventEmitter {
       zones: ZONES,
       room: { id: room.id, name: room.name, projectPath: room.projectPath },
       rooms: this.listRooms(),
-      agents: this.describeAgents(),
+      agents: this.describeAgents(room),
       messages: this.getMessagesSince(sinceMessageId, room, 80),
       latestMessageId: this.nextMessageId - 1,
       whiteboard: room.whiteboard,

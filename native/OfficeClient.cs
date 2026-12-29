@@ -28,6 +28,8 @@ public sealed class Agent
     public string Room { get; set; } = "lobby";
     public string Presence { get; set; } = "offline";
     public string? TypingRoom { get; set; }
+    /// <summary>Whether this AI belongs to the room being shown.</summary>
+    public bool Here { get; set; }
 }
 
 public sealed class ChatMessage
@@ -237,12 +239,12 @@ public sealed class OfficeClient
 
     public sealed record SessionResult(string Tool, bool Ok, string Note);
 
-    /// <summary>Opens a new session for each tool in the room's folder and has it join.</summary>
-    public async Task<List<SessionResult>> StartSessionsAsync(string roomId, IEnumerable<string> tools)
+    /// <summary>Opens a new session for each tool in the room's folder and has it join. Each of helpers becomes one more AI of that kind, such as claude-2.</summary>
+    public async Task<List<SessionResult>> StartSessionsAsync(string roomId, IEnumerable<string> tools, IEnumerable<string>? helpers = null)
     {
         // Starting an app that is closed can take a while.
         using var patient = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(120) };
-        using var response = await patient.PostAsJsonAsync(new Uri(baseUri, $"api/rooms/{Uri.EscapeDataString(roomId)}/sessions"), new { tools }, Json);
+        using var response = await patient.PostAsJsonAsync(new Uri(baseUri, $"api/rooms/{Uri.EscapeDataString(roomId)}/sessions"), new { tools, helpers = helpers ?? [] }, Json);
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(Json);
         return body.GetProperty("results").Deserialize<List<SessionResult>>(Json)!;

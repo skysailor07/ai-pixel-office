@@ -47,10 +47,10 @@ async function apiRequest(endpoint, options = {}) {
 }
 
 const remoteBackend = {
-  joinOffice: async (agentId, { displayName, role, roomId }) => {
+  joinOffice: async (agentId, { displayName, role, roomId, auto }) => {
     const res = await apiRequest('/api/join', {
       method: 'POST',
-      body: JSON.stringify({ agentId, displayName, role, roomId }),
+      body: JSON.stringify({ agentId, displayName, role, roomId, auto }),
     });
     return res.agent;
   },
@@ -127,5 +127,5 @@ await server.connect(transport);
 
 // Auto-join if --agent was specified and server is already up
 if (defaultAgent) {
-  remoteBackend.joinOffice(defaultAgent, { roomId: defaultRoom }).catch(() => {});
+  remoteBackend.joinOffice(defaultAgent, { roomId: defaultRoom, auto: true }).catch(() => {});
 }

@@ -101,9 +101,9 @@ app.delete('/api/rooms/:id', (req, res) => {
 
 app.post('/api/rooms/:id/sessions', async (req, res) => {
   try {
-    const { tools } = req.body || {};
-    if (!Array.isArray(tools)) throw new Error('tools must be a list.');
-    res.json({ ok: true, results: await sessions.launch(req.params.id, tools) });
+    const { tools = [], helpers = [] } = req.body || {};
+    if (!Array.isArray(tools) || !Array.isArray(helpers)) throw new Error('tools and helpers must be lists.');
+    res.json({ ok: true, results: await sessions.launch(req.params.id, tools, helpers) });
   } catch (err) {
     res.status(400).json({ ok: false, error: err.message });
   }
@@ -191,8 +191,8 @@ app.get('/api/messages/:id/images/:index', async (req, res) => {
 
 app.post('/api/join', (req, res) => {
   try {
-    const { agentId, displayName, role, roomId } = req.body || {};
-    res.json({ ok: true, agent: office.joinOffice(agentId, { displayName, role, roomId }) });
+    const { agentId, displayName, role, roomId, auto } = req.body || {};
+    res.json({ ok: true, agent: office.joinOffice(agentId, { displayName, role, roomId, auto: auto === true }) });
   } catch (err) {
     res.status(400).json({ ok: false, error: err.message });
   }

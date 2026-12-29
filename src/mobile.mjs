@@ -70,8 +70,8 @@ export function mobileApp({ login, hosts, backend = office, home = os.homedir() 
       rooms: state.rooms.map(({id, name, lastMessageId}) => ({id, name, lastMessageId})),
       messages: state.messages.map(({id, senderId, senderName, timestamp, text, replyTo}) =>
         ({id, senderId, senderName, timestamp, text, replyTo})),
-      people: Object.values(state.agents).filter(a => !a.isHuman).map(a => ({
-        id: a.id, presence: a.presence, typing: a.typingRoom === state.room.id
+      people: Object.values(state.agents).filter(a => a.here).map(a => ({
+        id: a.id, name: a.name, presence: a.presence, typing: a.typingRoom === state.room.id
       }))
     });
   });
@@ -113,17 +113,17 @@ export function mobileApp({ login, hosts, backend = office, home = os.homedir() 
     res.json({ id: room.id, name: room.name });
   });
   app.post('/rooms/:room/sessions', async (req, res) => {
-    const start = req.body?.tools;
-    if (!roomPattern.test(req.params.room) || !Array.isArray(start) || !start.length ||
-        !start.every(t => tools.includes(t))) return res.sendStatus(400);
+    const { tools: start = [], helpers = [] } = req.body ?? {};
+    if (!roomPattern.test(req.params.room) || !Array.isArray(start) || !Array.isArray(helpers) ||
+        !start.length && !helpers.length || ![...start, ...helpers].every(t => tools.includes(t))) return res.sendStatus(400);
     const { rooms } = await request('/api/rooms');
     if (!rooms.find(r => r.id === req.params.room)?.projectPath) return res.sendStatus(400);
-    startSessions(req.params.room, start);
+    startSessions(req.params.room, start, helpers);
     res.json({ started: true });
   });
   // Opening apps takes a while; how it went shows up as a message in the room.
-  const startSessions = (id, start) =>
-    void request(`/api/rooms/${id}/sessions`, { tools: start }, undefined, 120000).catch(() => {});
+  const startSessions = (id, start, helpers = []) =>
+    void request(`/api/rooms/${id}/sessions`, { tools: start, ...(helpers.length && { helpers }) }, undefined, 120000).catch(() => {});
   const roomFor = (rooms, folder) => rooms.find(r => r.projectPath && samePath(r.projectPath, folder));
   app.get('/folders', async (req, res) => {
     const place = await insideHome(home, req.query.in ?? '');

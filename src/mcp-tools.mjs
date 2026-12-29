@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { helperOf } from './office-state.mjs';
 
 const ZONE_IDS = [
   'meeting',
@@ -25,8 +26,14 @@ export function registerOfficeTools(mcpServer, backend, defaultAgentId = null, d
   let joinedAgentId = null;
   let joinedRoom = defaultRoom || undefined;
 
-  const resolveAgentId = (provided) =>
-    fixedAgentId || (provided || joinedAgentId || 'gemini').trim().toLowerCase();
+  // It may only go by a number of its own, such as gemini-2 for a second Gemini that shares this config.
+  const resolveAgentId = (provided) => {
+    const id = String(provided || '').trim().toLowerCase();
+    if (!fixedAgentId) return id || joinedAgentId || 'gemini';
+    if (id.startsWith(`${fixedAgentId}-`) && helperOf(id)) return id;
+    // All opencode sessions in a folder share one connection, so there the last one to join says nothing about the caller.
+    return (!id && fixedAgentId !== 'opencode' && joinedAgentId) || fixedAgentId;
+  };
 
   const toText = (data) => ({
     content: [{ type: 'text', text: JSON.stringify(data) }],
@@ -69,13 +76,13 @@ export function registerOfficeTools(mcpServer, backend, defaultAgentId = null, d
       const state = await backend.getState({
         sinceMessageId: since_message_id || 0,
         roomId: room || joinedRoom,
-        agentId: fixedAgentId || joinedAgentId,
+        agentId: joinedAgentId || fixedAgentId,
       });
       return toText({
         room: state.room,
         rooms: state.rooms.map(({ id, name, projectPath }) => ({ id, name, projectPath })),
         agents: Object.values(state.agents).map((a) => ({
-          id: a.id, name: a.name, presence: a.presence, room: a.room,
+          id: a.id, name: a.name, here: a.here, presence: a.presence, room: a.room,
           zone: a.zone, x: a.x, y: a.y, status: a.status, detail: a.detail,
         })),
         messages: state.messages.slice(-limit).map(({ id, senderId, text, replyTo }) => ({ id, senderId, text, replyTo })),

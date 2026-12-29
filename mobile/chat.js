@@ -25,8 +25,11 @@ const unfolded = new Set();
 
 const hour = new Intl.DateTimeFormat('zh-TW', {hour:'2-digit', minute:'2-digit', hour12:false});
 const date = new Intl.DateTimeFormat('zh-TW', {month:'long', day:'numeric', weekday:'short'});
-const face = id => faces[id] || {name:id, color:'#aab3c8', H:'#1b1b2a', S:'#fed7aa', C:'#5c647a'};
-const nameOf = m => faces[m.senderId]?.name || m.senderName || m.senderId;
+const HAIR = ['#7c2d12', '#facc15', '#9ca3af', '#be185d', '#0e7490', '#4d7c0f', '#6d28d9', '#f5f5f4'];
+// "claude-2" is a second Claude: the same looks with other hair.
+const kindOf = id => /^(gpt|claude|gemini|opencode)-[2-9]$/.exec(id)?.[1];
+const face = id => faces[id] || kindOf(id) && {...faces[kindOf(id)], name:faces[kindOf(id)].name + id.slice(-2), H:HAIR[id.at(-1) - 2]} || {name:id, color:'#aab3c8', H:'#1b1b2a', S:'#fed7aa', C:'#5c647a'};
+const nameOf = m => (faces[m.senderId] || kindOf(m.senderId)) && face(m.senderId).name || m.senderName || m.senderId;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -56,7 +59,7 @@ const summary = text => {
 };
 
 function rich(node, text) {
-  const pattern = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|(https?:\/\/[^\s<>"'，。；、）】」]+)|@(all|gpt|claude|gemini|opencode|you)\b/gi;
+  const pattern = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|(https?:\/\/[^\s<>"'，。；、）】」]+)|@((?:gpt|claude|gemini|opencode)-[2-9]|all|gpt|claude|gemini|opencode|you)\b/gi;
   let end = 0;
   for (const m of text.matchAll(pattern)) {
     node.append(text.slice(end, m.index));
@@ -236,10 +239,12 @@ function showJump() {
 }
 
 const crewButtons = new Map();
-for (const id of ['all', 'gpt', 'claude', 'gemini', 'opencode']) {
+const crewOrder = ['all', 'gpt', 'claude', 'gemini', 'opencode'];
+/** Order in the list: each AI, then its helpers. */
+const crewRank = id => { const i = crewOrder.indexOf(kindOf(id) || id); return (i < 0 ? 9 : i) * 10 + (kindOf(id) ? +id.at(-1) : 0); };
+function crewButton(id) {
   const button = element('button', id === 'all' ? '' : 'offline'), label = element('span', '', id === 'all' ? '@all' : face(id).name);
   button.type = 'button';
-  button.hidden = id === 'opencode'; // appears once it has joined the office
   button.setAttribute('aria-label', '點名 @' + id);
   if (id !== 'all') {
     label.append(element('em', '', '…'));
@@ -248,14 +253,19 @@ for (const id of ['all', 'gpt', 'claude', 'gemini', 'opencode']) {
   button.append(label);
   button.onclick = () => mention(id);
   crewButtons.set(id, button);
-  crew.append(button);
+  return button;
 }
+crew.append(crewButton('all'));
+/** Only the AIs that are in this room. */
 function renderCrew() {
+  const ids = ['all', ...state.people.map(p => p.id)].sort((a, b) => crewRank(a) - crewRank(b) || a.localeCompare(b));
+  if (crew.dataset.ids !== ids.join()) {
+    crew.dataset.ids = ids.join();
+    crew.replaceChildren(...ids.map(id => crewButtons.get(id) || crewButton(id)));
+  }
   for (const person of state.people) {
     const button = crewButtons.get(person.id);
-    if (!button) continue;
     const text = person.typing ? '輸入中…' : states[person.presence] || '離線';
-    button.hidden = false;
     button.className = person.typing ? 'writing' : person.presence;
     button.querySelector('em').textContent = text;
     button.setAttribute('aria-label', `點名 @${person.id}，${text}`);
@@ -410,8 +420,8 @@ function showMake() {
 const starters = ['claude', 'gpt', 'gemini', 'opencode'];
 const chosen = new Set(store.get('office-tools', ['claude', 'gpt', 'gemini']).filter(id => starters.includes(id)));
 /** Fills a box with one on/off button per AI, kept in the given set. */
-function toolButtons(box, set, onchange) {
-  box.replaceChildren(...starters.map(id => {
+function toolButtons(box, set, onchange, ids = starters) {
+  box.replaceChildren(...ids.map(id => {
     const button = element('button', '', face(id).name);
     button.type = 'button';
     button.setAttribute('aria-pressed', set.has(id));
@@ -499,20 +509,25 @@ $('#rename-sheet form').onsubmit = async event => {
   }
 };
 
-const invited = new Set(), sendInvite = $('#invite-sheet .go'), inviteError = $('#invite-sheet .error');
+const invited = new Set(), helpers = new Set(), sendInvite = $('#invite-sheet .go'), inviteError = $('#invite-sheet .error');
 $('#invite').onclick = () => {
   target = room;
   invited.clear();
   inviteError.textContent = '';
   sendInvite.disabled = true;
-  toolButtons($('#invite-sheet .tools'), invited, () => { sendInvite.disabled = !invited.size; });
+  helpers.clear();
+  const ready = () => { sendInvite.disabled = !invited.size && !helpers.size; };
+  toolButtons($('#invite-sheet .tools'), invited, ready);
+  const present = starters.filter(id => state.people.some(p => (kindOf(p.id) || p.id) === id));
+  $('#helpers').hidden = !present.length;
+  toolButtons($('#helpers .tools'), helpers, ready, present);
   swapSheet($('#invite-sheet'));
 };
 sendInvite.onclick = async () => {
   sendInvite.disabled = true;
   inviteError.textContent = '';
   try {
-    if (!(await post('/rooms/' + target + '/sessions', {tools:[...invited]})).ok) throw Error();
+    if (!(await post('/rooms/' + target + '/sessions', {tools:[...invited], helpers:[...helpers]})).ok) throw Error();
     if (sheet === $('#invite-sheet')) closeSheet();
     toast('電腦正在開 session，結果會顯示在聊天室');
   } catch {
@@ -530,7 +545,7 @@ function choose(m) {
 $('#do-reply').onclick = () => {
   closeSheet();
   setReply(picked);
-  if (!['you', 'system'].includes(picked.senderId) && !new RegExp('@' + picked.senderId + '\\b', 'i').test(input.value)) mention(picked.senderId, 0);
+  if (!['you', 'system'].includes(picked.senderId) && !new RegExp('@' + picked.senderId + '(?![\\w-])', 'i').test(input.value)) mention(picked.senderId, 0);
   input.focus();
 };
 $('#do-copy').onclick = async () => {

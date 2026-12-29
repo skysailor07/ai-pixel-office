@@ -410,6 +410,7 @@
               <ContextMenu>
                 <MenuItem x:Name="NoFolderItem" Header="這間沒有專案資料夾，只能複製指令"/>
                 <Separator/>
+                <Separator x:Name="HelperLine"/>
                 <MenuItem x:Name="CopyInviteItem" Header="複製加入指令" Click="InviteClick"/>
               </ContextMenu>
             </Button.ContextMenu>

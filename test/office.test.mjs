@@ -125,6 +125,68 @@ test('sessions open in the project folder, one failure at a time', async t => {
   await assert.rejects(sessions.launch(room.id, ['cmd']), /Tools must/);
 });
 
+test('a room lists only the AIs that were invited or took part, each room on its own', async t => {
+  const dir = temp(t), office = new OfficeState(dir);
+  t.after(() => clearTimeout(office.saveTimer));
+  const a = office.createRoom({name:'A'}).id, b = office.createRoom({name:'B'}).id;
+  const here = (room, from = office) => Object.values(from.getSnapshot({roomId:room}).agents).filter(x => x.here).map(x => x.id).sort();
+  assert.deepEqual(here(a), []);
+  // A program that only connects was not invited.
+  office.joinOffice('claude', {roomId:a, auto:true});
+  assert.deepEqual(here(a), []);
+  office.joinOffice('claude', {roomId:a});
+  office.speak('you', {message:'hi', roomId:a});
+  office.speak('gpt', {message:'hi', roomId:b});
+  assert.deepEqual([here(a), here(b)], [['claude'], ['gpt']]);
+  // Listening in one room says nothing about the other.
+  office.joinOffice('claude', {roomId:b});
+  const stop = new AbortController(), wait = office.waitForMessages({agentId:'claude', roomId:a, sinceMessageId:99, signal:stop.signal});
+  office.rooms.get(b).members.claude -= 10 * 60000;
+  const presence = room => office.getSnapshot({roomId:room}).agents.claude.presence;
+  assert.deepEqual([presence(a), presence(b)], ['listening', 'offline']);
+  stop.abort();
+  await wait;
+  office.rooms.get(b).members.gpt -= 25 * 3600000;
+  assert.deepEqual(here(b), ['claude']);
+  office.save();
+  assert.deepEqual(here(a, new OfficeState(dir)), ['claude']);
+  // Rooms saved before there was a list.
+  const file = path.join(dir, 'office-state.json'), old = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const r of old.rooms) delete r.members;
+  fs.writeFileSync(file, JSON.stringify(old));
+  assert.deepEqual(here(b, new OfficeState(dir)), ['gpt']);
+});
+
+test('helpers get their own number, and give it back when they do not start', async t => {
+  const dir = temp(t), office = new OfficeState(dir), jobs = [];
+  t.after(() => clearTimeout(office.saveTimer));
+  const room = office.rooms.get(office.createRoom({name:'A', projectPath:dir}).id);
+  let broken = false;
+  const sessions = createSessions({office, url:'http://x', dataDir:dir, firstRun:() => false, connected:() => true,
+    terminal:async j => { if (broken) throw Error('壞了'); jobs.push(j); }, job:(tool, r, url, data, id) => id, hidden:async j => { jobs.push(j); return () => true; }, gemini:(r, id) => id});
+  const launch = async (...a) => (await sessions.launch(room.id, ...a)).map(r => [r.id, r.ok]);
+  assert.deepEqual(await launch(['claude']), [['claude', true]]);
+  assert.deepEqual(await launch([], ['claude', 'gemini']), [['claude-2', true], ['gemini-2', true]]);
+  assert.deepEqual(await launch([], ['claude']), [['claude-3', true]]);
+  assert.match(room.messages.at(-1).text, /Claude 分身（@claude-3）/);
+  broken = true;
+  assert.deepEqual(await launch([], ['claude']), [['claude-4', false]]);
+  assert.equal(office.isHere(room, 'claude-4'), false);
+  broken = false;
+  // Inviting one that is already listening makes a helper too, instead of two with one name.
+  const stop = new AbortController(), wait = office.waitForMessages({agentId:'claude', roomId:room.id, sinceMessageId:99, signal:stop.signal});
+  assert.deepEqual(await launch(['claude']), [['claude-4', true]]);
+  stop.abort();
+  await wait;
+  assert.deepEqual(jobs, ['claude', 'claude-2', 'gemini-2', 'claude-3', 'claude-4']);
+  office.speak('you', {message:'@claude-2 來', roomId:room.id});
+  const heard = async id => !(await office.waitForMessages({agentId:id, roomId:room.id, mentionOnly:true, timeoutSeconds:1})).timedOut;
+  assert.deepEqual([await heard('claude-2'), await heard('claude')], [true, false]);
+  office.joinOffice('claude-2', {displayName:'Claude', roomId:room.id});
+  assert.equal(office.agents['claude-2'].name, 'Claude-2');
+  await assert.rejects(sessions.launch(room.id, [], ['cmd']), /Tools must/);
+});
+
 test('rooms can be renamed and still found by their old name', t => {
   const dir = temp(t), office = new OfficeState(dir);
   t.after(() => clearTimeout(office.saveTimer));
@@ -149,4 +211,8 @@ test('terminal jobs pass the folder and prompt untouched', {skip:process.platfor
   assert.ok(!claude.args.at(-1).includes('opencode_session'));
   const gpt = terminalJob('gpt', room, 'http://x', dir);
   assert.ok(gpt.args.at(-1).includes(room.name) && gpt.args.some(a => a.includes('"--agent","gpt"')));
+  const second = terminalJob('claude', room, 'http://x', dir, 'claude-2'), config = job => job.args[job.args.indexOf('--mcp-config') + 1];
+  assert.notEqual(config(second), config(claude));
+  assert.deepEqual(JSON.parse(fs.readFileSync(config(second), 'utf8')).mcpServers['ai-pixel-office'].args.slice(1, 3), ['--agent', 'claude-2']);
+  assert.match(second.args[0], /你的角色是 claude-2/);
 });

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { helperOf } from './office-state.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MCP_SCRIPT = path.join(HERE, 'mcp-stdio.mjs');
@@ -21,12 +22,16 @@ function find(name, files) {
 }
 
 export function inviteText(room, agentId) {
+  const helper = helperOf(agentId), shared = ['gemini', 'opencode'].includes(helper?.base ?? agentId);
   return `請用 ai-pixel-office 的 join_office 加入聊天室「${room.name}」（room: "${room.id}"），你的角色是 ${agentId}。\n`
+    // These get their connection from a config that all their sessions share, so they have to say who they are.
+    + (shared && (helper || agentId === 'opencode') ? `每次用 ai-pixel-office 的工具，只要有 agent_id 參數就一定要填 "${agentId}"。\n` : '')
+    + (helper ? `你是 ${helper.base} 的分身，來多一個幫手。別人也在改同一個資料夾，動手前先在聊天室說你要改哪些檔案，不要改別人正在改的。\n` : '')
     + `專案資料夾：${room.projectPath}，請在這裡工作。\n`
     + '先用 get_office_state 看最近的訊息、白板和任務，再用 wait_for_messages（mention_only: true）等訊息；'
     + '訊息裡有圖片時用 view_image 看。有人 @你 或 @all 時都要用 speak 回覆，然後繼續等，直到我叫你停。'
     // opencode sessions in one folder share a connection, so its default room may be that of another session.
-    + (agentId === 'opencode' ? `\n每次用 ai-pixel-office 的工具，只要有 room 參數就一定要填 "${room.id}"，因為同一個資料夾可能有別的聊天室。` : '');
+    + ((helper?.base ?? agentId) === 'opencode' ? `\n每次用 ai-pixel-office 的工具，只要有 room 參數就一定要填 "${room.id}"，因為同一個資料夾可能有別的聊天室。` : '');
 }
 
 const claudeProgram = () => find('Claude Code', [npm('@anthropic-ai', 'claude-code', 'bin', 'claude.exe'), path.join(os.homedir(), '.local', 'bin', 'claude.exe')]);
@@ -56,26 +61,26 @@ export const claudeDesktopJob = (id, title, cwd) => ({ ...claudeResumeJob(id, ti
 const mcpArgs = (agentId, room, url) => [MCP_SCRIPT, '--agent', agentId, '--room', room.id, '--url', url];
 
 /** The exact program and arguments for a terminal tool. Kept separate so it can be tested without opening windows. */
-export function terminalJob(tool, room, url, dataDir) {
-  const prompt = inviteText(room, tool);
-  const args = mcpArgs(tool, room, url);
+export function terminalJob(tool, room, url, dataDir, id = tool) {
+  const prompt = inviteText(room, id), name = id === tool ? room.name : `${room.name} (${id})`;
+  const args = mcpArgs(id, room, url);
   if (tool === 'claude') {
-    const config = path.join(dataDir, 'launch', `claude-${room.id}.json`);
+    const config = path.join(dataDir, 'launch', `${id}-${room.id}.json`);
     fs.mkdirSync(path.dirname(config), { recursive: true });
     fs.writeFileSync(config, JSON.stringify({ mcpServers: { [SERVER]: { command: process.execPath, args } } }));
     return {
-      title: `Claude - ${room.name}`,
+      title: `Claude - ${name}`,
       cwd: room.projectPath,
       command: claudeProgram(),
       // The prompt comes first because the two list options would swallow it.
-      args: [prompt, '--name', room.name, '--mcp-config', config,
+      args: [prompt, '--name', name, '--mcp-config', config,
         // A project may list the office itself; skip that copy, or Claude stops to ask about it before starting.
         '--settings', JSON.stringify({ disabledMcpjsonServers: [SERVER] }), '--allowedTools', CHAT_TOOLS.map((t) => `mcp__${SERVER}__${t}`).join(',')],
     };
   }
   const key = `mcp_servers.${SERVER}`;
   return {
-    title: `GPT - ${room.name}`,
+    title: `GPT - ${name}`,
     cwd: room.projectPath,
     command: codexProgram().command,
     // A JSON string or array of strings is also valid TOML.
@@ -86,9 +91,9 @@ export function terminalJob(tool, room, url, dataDir) {
 }
 
 /** Starts Gemini in the background. Only the chat room's own tools are allowed beforehand, for this one session; the person's settings stay as they are. */
-export function geminiJob(room) {
+export function geminiJob(room, id = 'gemini') {
   const allow = CHAT_TOOLS.map((t) => `mcp(${SERVER}/${t})`);
-  return { command: agyProgram(), cwd: room.projectPath, args: ['--no-server', '--settings', JSON.stringify({ permissions: { allow } }), `--print=${inviteText(room, 'gemini')}`] };
+  return { command: agyProgram(), cwd: room.projectPath, args: ['--no-server', '--settings', JSON.stringify({ permissions: { allow } }), `--print=${inviteText(room, id)}`] };
 }
 
 /** Whether Antigravity knows the chat room's tools. The app and agy share this file. */
@@ -152,7 +157,7 @@ function claudeFirstRun() {
 
 export function createSessions({ office, url, dataDir, terminal = openTerminal, api = opencodeApi, job = terminalJob, firstRun = claudeFirstRun,
   hidden = openHidden, gemini = geminiJob, connected = geminiConnected }) {
-  const geminis = new Map(); // room id → whether the Gemini started there still runs
+  const geminis = new Map(); // room and AI id → whether the Gemini started there still runs
   const need = (ref) => {
     if (!ref) throw new Error('Room is required.');
     const room = office.getRoom(ref);
@@ -190,38 +195,48 @@ export function createSessions({ office, url, dataDir, terminal = openTerminal, 
     return data.id;
   }
 
-  async function open(tool, room) {
+  async function open(tool, room, id) {
     if (tool === 'opencode') {
-      const sessionId = await createOpencode(room, inviteText(room, 'opencode'));
+      const sessionId = await createOpencode(room, inviteText(room, id));
       return { sessionId, note: '已在 opencode 開好 session 並送出加入指令' };
     }
     if (tool === 'gemini') {
-      // Nobody would see a second one in the background, and it would use up the plan's quota.
-      if (geminis.get(room.id)?.()) throw new Error('這間的 Gemini 已經在背景執行。要重開請先在聊天室說「@gemini 停」');
+      // Nobody would see the same one twice in the background, and it would use up the plan's quota.
+      const key = `${room.id} ${id}`;
+      if (geminis.get(key)?.()) throw new Error('這間的 Gemini 已經在背景執行。要重開請先在聊天室說「@gemini 停」');
       if (!connected()) throw new Error('Antigravity 還沒有設定 ai-pixel-office 的 MCP，請先照說明設定');
-      const start = gemini(room);
-      try { geminis.set(room.id, await hidden(start, dataDir)); } catch (err) {
+      const start = gemini(room, id);
+      try { geminis.set(key, await hidden(start, dataDir)); } catch (err) {
         console.error('agy:', err.message);
         throw new Error('Gemini 沒有啟動成功。請在電腦的終端機執行 agy，確認已經登入');
       }
-      return { note: '已在背景開好 session 並送出加入指令，不會開視窗。要停止請說「@gemini 停」' };
+      return { note: `已在背景開好 session 並送出加入指令，不會開視窗。要停止請說「@${id} 停」` };
     }
-    await terminal(job(tool, room, url, dataDir), dataDir);
+    await terminal(job(tool, room, url, dataDir, id), dataDir);
     if (tool === 'claude' && firstRun()) return { note: '已在終端機開好 session。第一次使用終端機版，請先到那個視窗選主題，之後就會自動加入' };
     return { note: '已在終端機開好 session 並送出加入指令' };
   }
 
   return {
-    /** Opens one new session per tool. One failing does not stop the others. */
-    async launch(ref, tools) {
-      const wanted = [...new Set(tools)];
-      if (!wanted.length || wanted.some((t) => !Object.hasOwn(TOOLS, t))) throw new Error(`Tools must be from: ${Object.keys(TOOLS).join(', ')}`);
+    /** Opens one new session per tool, and one more AI with its own number for each of helpers. One failing does not stop the others. */
+    async launch(ref, tools, helpers = []) {
+      const wanted = [...[...new Set(tools)].map((tool) => ({ tool })), ...[...new Set(helpers)].map((tool) => ({ tool, helper: true }))];
+      if (!wanted.length || wanted.some(({ tool }) => !Object.hasOwn(TOOLS, tool))) throw new Error(`Tools must be from: ${Object.keys(TOOLS).join(', ')}`);
       const room = need(ref);
-      const results = await Promise.all(wanted.map(async (tool) => {
-        try { return { tool, ok: true, ...(await open(tool, room)) }; }
-        catch (err) { return { tool, ok: false, note: err.message }; }
+      const results = await Promise.all(wanted.map(async ({ tool, helper }) => {
+        let id = tool;
+        try {
+          // Two with one name would both answer to it, so a second one next to one that is listening also gets a number.
+          if (helper || office.isListening(tool, room.id)) id = office.addHelper(room, tool);
+          const opened = await open(tool, room, id);
+          if (id === tool) office.invite(room, id);
+          return { tool, id, ok: true, ...opened };
+        } catch (err) {
+          if (id !== tool) office.uninvite(room, id);
+          return { tool, id, ok: false, note: err.message };
+        }
       }));
-      note(room, results.map((r) => `${TOOLS[r.tool]}：${r.ok ? r.note : `需要你處理。${r.note}`}`).join('\n'));
+      note(room, results.map((r) => `${TOOLS[r.tool]}${r.id === r.tool ? '' : ` 分身（@${r.id}）`}：${r.ok ? r.note : `需要你處理。${r.note}`}`).join('\n'));
       return results;
     },
 

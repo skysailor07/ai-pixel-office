@@ -100,17 +100,21 @@ public partial class MainWindow : Window
             SessionPicks.Children.Add(new CheckBox { Content = name, Tag = tool, IsChecked = tool != "opencode", Margin = new Thickness(0, 0, 16, 4) });
             var item = new MenuItem { Header = $"開新的 {name} session" };
             item.Click += async (_, _) => await StartSessionsAsync(room, [tool]);
-            InviteButton.ContextMenu.Items.Insert(InviteButton.ContextMenu.Items.Count - 2, item);
+            var menu = InviteButton.ContextMenu.Items;
+            menu.Insert(menu.IndexOf(HelperLine) - 1, item);
+            var helper = new MenuItem { Header = $"開 {name} 的分身（多一個幫手）", Tag = tool };
+            helper.Click += async (_, _) => await StartSessionsAsync(room, [], [tool]);
+            menu.Insert(menu.IndexOf(CopyInviteItem), helper);
         }
     }
 
-    async Task StartSessionsAsync(RoomInfo target, string[] tools)
+    async Task StartSessionsAsync(RoomInfo target, string[] tools, string[]? helpers = null)
     {
         InviteButton.IsEnabled = false;
         InviteText.Text = "開啟中…";
         try
         {
-            var failed = (await client.StartSessionsAsync(target.Id, tools)).Where(r => !r.Ok).ToList();
+            var failed = (await client.StartSessionsAsync(target.Id, tools, helpers)).Where(r => !r.Ok).ToList();
             if (failed.Count > 0) ShowBanner(string.Join("\n", failed.Select(r => $"{SessionTools.First(t => t.Tool == r.Tool).Name}：{r.Note}")));
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
@@ -124,11 +128,18 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>"claude" for "claude-2"; any other id is its own kind.</summary>
+    static string KindOf(string id) => Regex.Replace(id, "^([a-z]+)-[2-9]$", "$1");
+
     void InviteMenuClick(object sender, RoutedEventArgs e)
     {
         foreach (var item in InviteButton.ContextMenu.Items.OfType<MenuItem>().Where(i => i != CopyInviteItem)) item.IsEnabled = room.ProjectPath != "";
         NoFolderItem.Visibility = room.ProjectPath == "" ? Visibility.Visible : Visibility.Collapsed;
         NoFolderItem.IsEnabled = false;
+        // Only an AI that is already here can get a helper.
+        var helpers = InviteButton.ContextMenu.Items.OfType<MenuItem>().Where(i => i.Tag is string).ToList();
+        foreach (var item in helpers) item.Visibility = agents.Any(a => a.Data.Here && KindOf(a.Id) == (string)item.Tag) ? Visibility.Visible : Visibility.Collapsed;
+        HelperLine.Visibility = helpers.Any(i => i.Visibility == Visibility.Visible) ? Visibility.Visible : Visibility.Collapsed;
         InviteButton.ContextMenu.PlacementTarget = InviteButton;
         InviteButton.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
         InviteButton.ContextMenu.IsOpen = true;
@@ -241,6 +252,7 @@ public partial class MainWindow : Window
         updating = false;
     }
 
+    string peopleShown = "", peopleListed = "";
     void ApplyAgents(OfficeState state)
     {
         var added = false;
@@ -252,7 +264,12 @@ public partial class MainWindow : Window
             view.Update(agent, agent.Room == room.Id || agent.Id == "you" ? "" : rooms.FirstOrDefault(r => r.Id == agent.Room)?.Name ?? "");
             RichText.MentionColors[agent.Id] = view.Color;
         }
-        if (added) RebuildPeopleButtons();
+        var here = room.Id + ":" + string.Join(",", agents.Where(a => a.Data.Here).Select(a => a.Id));
+        if (added || here != peopleShown) { peopleShown = here; RebuildPeopleButtons(); }
+        // Helpers that finished their work elsewhere would only fill up the list.
+        static bool Listed(AgentView a) => a.Id == KindOf(a.Id) || a.Data.Here || a.Data.Online;
+        var listed = string.Join(",", agents.Where(Listed).Select(a => a.Id));
+        if (listed != peopleListed) { peopleListed = listed; AgentList.Items.Filter = a => a is AgentView v && Listed(v); }
 
         var typing = agents.Where(a => a.Id != "you" && a.Data.TypingRoom == room.Id).Select(a => a.Name.Split(' ')[0]).ToList();
         TypingText.Text = typing.Count == 0 ? "" : string.Join("、", typing) + " 正在輸入…";
@@ -294,13 +311,14 @@ public partial class MainWindow : Window
     {
         MentionPanel.Children.Clear();
         AssigneePanel.Children.Clear();
-        foreach (var id in agents.Where(a => a.Id != "you").Select(a => a.Id).Append("all"))
+        if (!agents.Any(a => a.Id == assignee && a.Data.Here)) assignee = "you";
+        foreach (var id in agents.Where(a => a.Data.Here).Select(a => a.Id).OrderBy(id => Array.IndexOf(AgentOrder, KindOf(id)) is var i and >= 0 ? i : 99).ThenBy(id => id, StringComparer.Ordinal).Append("all"))
         {
             var button = new Button { Content = "@" + id, Foreground = RichText.MentionColors[id], FontSize = 12.5, Padding = new Thickness(6, 1, 6, 2), Margin = new Thickness(0, 0, 5, 4) };
             button.Click += (_, _) => InsertMention(id);
             MentionPanel.Children.Add(button);
         }
-        foreach (var agent in agents)
+        foreach (var agent in agents.Where(a => a.Id == "you" || a.Data.Here))
         {
             var pick = new RadioButton { GroupName = "Assignee", Content = agent.Name.Split(' ')[0], FontSize = 13, IsChecked = agent.Id == assignee };
             pick.Checked += (_, _) => assignee = agent.Id;

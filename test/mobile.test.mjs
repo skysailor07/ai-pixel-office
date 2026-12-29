@@ -124,6 +124,10 @@ test('the phone can rename a room and invite AIs, nothing more', async t => {
   assert.equal((await post('/rooms/room-1/sessions', {tools:['gpt']})).status, 200);
   for (let i = 0; i < 40 && calls.length < 2; i++) await new Promise(r => setTimeout(r, 25));
   assert.deepEqual(calls, [['name', 'room-1', {name:'GAME'}], ['sessions', 'room-1', {tools:['gpt']}]]);
+  for (const helpers of [['cmd'], 'gpt', []]) assert.equal((await post('/rooms/room-1/sessions', {helpers})).status, 400);
+  assert.equal((await post('/rooms/room-1/sessions', {helpers:['claude']})).status, 200);
+  for (let i = 0; i < 40 && calls.length < 3; i++) await new Promise(r => setTimeout(r, 25));
+  assert.deepEqual(calls[2], ['sessions', 'room-1', {tools:[], helpers:['claude']}]);
 });
 
 test('rooms for project folders stay inside the home folder', async t => {
