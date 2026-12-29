@@ -1,0 +1,22 @@
+{
+  "name": "ai-pixel-office",
+  "version": "1.0.0",
+  "description": "2D Pixel-Art Office & MCP Server for Human + Antigravity (Gemini) + GPT + Claude collaboration",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "mcp": "node src/mcp-stdio.mjs",
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "express": "^5.1.0",
+    "ws": "^8.18.0",
+    "zod": "^4.6.7"
+  },
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  }
+}

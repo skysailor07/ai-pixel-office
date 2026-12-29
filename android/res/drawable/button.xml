@@ -1,0 +1,6 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Stepped corners, like the buttons on the page. -->
+    <item android:left="6dp" android:right="6dp"><color android:color="#ffd166" /></item>
+    <item android:left="3dp" android:right="3dp" android:top="3dp" android:bottom="3dp"><color android:color="#ffd166" /></item>
+    <item android:top="6dp" android:bottom="6dp"><color android:color="#ffd166" /></item>
+</layer-list>

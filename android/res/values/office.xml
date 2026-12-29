@@ -1,0 +1,4 @@
+<resources>
+    <!-- build.ps1 fills in the real address in its own copy, so it never ends up in Git. -->
+    <string name="office_host" translatable="false">your-computer.your-tailnet.ts.net</string>
+</resources>

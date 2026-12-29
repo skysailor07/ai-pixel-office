@@ -1,0 +1,244 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const MCP_SCRIPT = path.join(HERE, 'mcp-stdio.mjs');
+const SERVER = 'ai-pixel-office';
+export const TOOLS = { claude: 'Claude', gpt: 'GPT', gemini: 'Gemini', opencode: 'opencode' };
+// Chatting needs no approval. opencode_session is left out on purpose: typing into another AI should still ask.
+const CHAT_TOOLS = ['join_office', 'get_office_state', 'move_to', 'set_status', 'speak', 'view_image', 'wait_for_messages', 'update_whiteboard', 'manage_tasks'];
+
+const npm = (...parts) => path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'npm', 'node_modules', ...parts);
+const local = (...parts) => path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Programs', ...parts);
+function find(name, files) {
+  const file = files.find((f) => fs.existsSync(f));
+  if (!file) throw new Error(`這台電腦找不到 ${name}。`);
+  return file;
+}
+
+export function inviteText(room, agentId) {
+  return `請用 ai-pixel-office 的 join_office 加入聊天室「${room.name}」（room: "${room.id}"），你的角色是 ${agentId}。\n`
+    + `專案資料夾：${room.projectPath}，請在這裡工作。\n`
+    + '先用 get_office_state 看最近的訊息、白板和任務，再用 wait_for_messages（mention_only: true）等訊息；'
+    + '訊息裡有圖片時用 view_image 看。有人 @你 或 @all 時都要用 speak 回覆，然後繼續等，直到我叫你停。';
+}
+
+const claudeProgram = () => find('Claude Code', [npm('@anthropic-ai', 'claude-code', 'bin', 'claude.exe'), path.join(os.homedir(), '.local', 'bin', 'claude.exe')]);
+
+/** Continues an earlier terminal conversation. */
+export function claudeResumeJob(id, title, cwd) {
+  if (!fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('這個對話的資料夾已經不在了，無法繼續。');
+  return { title: `Claude - ${title}`, cwd, command: claudeProgram(), args: ['--resume', id] };
+}
+
+const mcpArgs = (agentId, room, url) => [MCP_SCRIPT, '--agent', agentId, '--room', room.id, '--url', url];
+
+/** The exact program and arguments for a terminal tool. Kept separate so it can be tested without opening windows. */
+export function terminalJob(tool, room, url, dataDir) {
+  const prompt = inviteText(room, tool);
+  const args = mcpArgs(tool, room, url);
+  if (tool === 'claude') {
+    const config = path.join(dataDir, 'launch', `claude-${room.id}.json`);
+    fs.mkdirSync(path.dirname(config), { recursive: true });
+    fs.writeFileSync(config, JSON.stringify({ mcpServers: { [SERVER]: { command: process.execPath, args } } }));
+    return {
+      title: `Claude - ${room.name}`,
+      cwd: room.projectPath,
+      command: claudeProgram(),
+      // The prompt comes first because the two list options would swallow it.
+      args: [prompt, '--name', room.name, '--mcp-config', config,
+        // A project may list the office itself; skip that copy, or Claude stops to ask about it before starting.
+        '--settings', JSON.stringify({ disabledMcpjsonServers: [SERVER] }), '--allowedTools', CHAT_TOOLS.map((t) => `mcp__${SERVER}__${t}`).join(',')],
+    };
+  }
+  const key = `mcp_servers.${SERVER}`;
+  return {
+    title: `GPT - ${room.name}`,
+    cwd: room.projectPath,
+    command: process.execPath,
+    // A JSON string or array of strings is also valid TOML.
+    args: [find('Codex', [npm('@openai', 'codex', 'bin', 'codex.js')]),
+      '-c', `${key}.command=${JSON.stringify(process.execPath)}`, '-c', `${key}.args=${JSON.stringify(args)}`,
+      '-c', `${key}.tool_timeout_sec=135`, prompt],
+  };
+}
+
+export function openTerminal(job, dataDir) {
+  const dir = path.join(dataDir, 'launch');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${randomBytes(6).toString('hex')}.json`);
+  fs.writeFileSync(file, JSON.stringify(job));
+  const run = [process.execPath, path.join(HERE, 'launch.mjs'), file];
+  const start = (command, args) => new Promise((resolve, reject) => {
+    const child = spawn(command, args, { detached: true, stdio: 'ignore' });
+    child.once('error', reject);
+    child.once('spawn', () => { child.unref(); resolve(); });
+  });
+  // One window for the office, one tab per AI. Older Windows has no wt, so fall back to a plain console.
+  return start('wt.exe', ['-w', 'PixelOffice', 'new-tab', ...run]).catch(() => start('conhost.exe', run));
+}
+
+/** Finds the Antigravity project that is exactly this folder, so the new chat works in the right place. */
+export function antigravityProject(folder, dir = path.join(os.homedir(), '.gemini', 'config', 'projects')) {
+  const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+  for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    try {
+      const { id, projectResources } = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8').replace(/^\uFEFF/, ''));
+      const uris = (projectResources?.resources || []).flatMap((r) => [r.folderUri, ...Object.values(r).map((v) => v?.folderUri)]).filter(Boolean);
+      if (uris.length === 1 && same(fileURLToPath(decodeURIComponent(new URL(uris[0]).href).replace(/ /g, '%20')), folder)) return id;
+    } catch { /* not a local project */ }
+  }
+  return null;
+}
+
+const GEMINI_NOTES = {
+  'no-project': 'Antigravity 還沒有這個資料夾的專案，指令已填好，請選好專案再按送出。之後先在 Antigravity 建立專案就能全自動',
+  'has-draft': 'Antigravity 的輸入框裡有還沒送出的文字，為了不動到它，沒有填入指令',
+  'no-window': 'Antigravity 沒有開起來',
+  'not-confirmed': '已按下送出，但無法確認有沒有成功，請看一下 Antigravity',
+};
+
+export function sendToAntigravity(job, dataDir) {
+  const dir = path.join(dataDir, 'launch');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${randomBytes(6).toString('hex')}.json`);
+  fs.writeFileSync(file, JSON.stringify(job));
+  return new Promise((resolve, reject) => {
+    execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(HERE, 'antigravity.ps1'), '-Job', file],
+      { windowsHide: true, timeout: 90000, encoding: 'utf8' }, (err, stdout) => {
+        fs.rmSync(file, { force: true });
+        try { resolve(JSON.parse(stdout.trim().split('\n').at(-1))); } catch { reject(new Error(`無法操作 Antigravity：${err?.message.split('\n')[0] || '沒有回應'}`)); }
+      });
+  });
+}
+
+/** Uses opencode's own command, so its service password never passes through here. */
+function opencodeApi(method, route, body) {
+  const exe = find('opencode', [npm('@opencode', 'cli', 'bin', 'opencode.exe'), local('ai.opencode.desktop', 'opencode-cli.exe')]);
+  return new Promise((resolve, reject) => {
+    execFile(exe, ['api', method, route, ...(body ? ['-d', JSON.stringify(body)] : [])],
+      { windowsHide: true, timeout: 30000, maxBuffer: 32 * 1024 * 1024, cwd: os.homedir() }, (err, stdout) => {
+        let data = {};
+        try { data = stdout.trim() ? JSON.parse(stdout) : {}; } catch { /* reported below */ }
+        if (err) reject(new Error(`opencode：${data.message || err.message.split('\n')[0]}`));
+        else resolve(data);
+      });
+  });
+}
+
+/** The terminal version asks for a theme once per computer and waits until someone picks one. */
+function claudeFirstRun() {
+  try { return !JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude.json'), 'utf8')).hasCompletedOnboarding; } catch { return true; }
+}
+
+export function createSessions({ office, url, dataDir, terminal = openTerminal, gemini = sendToAntigravity, api = opencodeApi, job = terminalJob, firstRun = claudeFirstRun }) {
+  const need = (ref) => {
+    if (!ref) throw new Error('Room is required.');
+    const room = office.getRoom(ref);
+    if (!room.projectPath || !fs.statSync(room.projectPath, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error(`「${room.name}」沒有可用的專案資料夾，無法開 session。`);
+    }
+    return room;
+  };
+  const note = (room, text) => { office.addSystemMessage(room.id, text); office.broadcast('message'); };
+
+  // opencode forgets servers added this way when it restarts, so this also runs before every prompt.
+  async function connectOpencode(room) {
+    const where = `?location[directory]=${encodeURIComponent(room.projectPath)}`;
+    const status = async () => (await api('GET', `/api/mcp${where}`)).data?.find((s) => s.name === SERVER)?.status;
+    if ((await status())?.status === 'connected') return;
+    await api('PUT', `/api/experimental/mcp/${SERVER}${where}`, {
+      // No --room here: every session in this folder shares the server, and each one joins its room itself.
+      config: { type: 'local', command: [process.execPath, MCP_SCRIPT, '--agent', 'opencode', '--url', url], timeout: { execution: 135000 } },
+    });
+    for (let i = 0; i < 40; i++) {
+      const now = await status();
+      if (now?.status === 'connected') return;
+      if (now?.status === 'failed') throw new Error(`opencode 連不上辦公室：${now.error || ''}`);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    throw new Error('opencode 連接辦公室逾時。');
+  }
+
+  async function createOpencode(room, text) {
+    await connectOpencode(room);
+    const { data } = await api('POST', '/api/session', { location: { directory: room.projectPath } });
+    (room.opencode ??= []).push(data.id);
+    office.save();
+    await api('POST', `/api/session/${data.id}/prompt`, { text });
+    return data.id;
+  }
+
+  async function open(tool, room) {
+    if (tool === 'opencode') {
+      const sessionId = await createOpencode(room, inviteText(room, 'opencode'));
+      return { sessionId, note: '已在 opencode 開好 session 並送出加入指令' };
+    }
+    if (tool === 'gemini') {
+      const { sent, reason } = await gemini({ prompt: inviteText(room, 'gemini'), project: antigravityProject(room.projectPath) }, dataDir);
+      if (!sent) throw new Error(GEMINI_NOTES[reason] || '找不到 Antigravity 的輸入框，請改用「複製加入指令」');
+      return { note: '已在 Antigravity 開好對話並送出加入指令' };
+    }
+    await terminal(job(tool, room, url, dataDir), dataDir);
+    if (tool === 'claude' && firstRun()) return { note: '已在終端機開好 session。第一次使用終端機版，請先到那個視窗選主題，之後就會自動加入' };
+    return { note: '已在終端機開好 session 並送出加入指令' };
+  }
+
+  return {
+    /** Opens one new session per tool. One failing does not stop the others. */
+    async launch(ref, tools) {
+      const wanted = [...new Set(tools)];
+      if (!wanted.length || wanted.some((t) => !Object.hasOwn(TOOLS, t))) throw new Error(`Tools must be from: ${Object.keys(TOOLS).join(', ')}`);
+      const room = need(ref);
+      const results = await Promise.all(wanted.map(async (tool) => {
+        try { return { tool, ok: true, ...(await open(tool, room)) }; }
+        catch (err) { return { tool, ok: false, note: err.message }; }
+      }));
+      note(room, results.map((r) => `${TOOLS[r.tool]}：${r.ok ? r.note : `需要你處理。${r.note}`}`).join('\n'));
+      return results;
+    },
+
+    /** Lets an AI in the room type into the opencode sessions that this room opened, and only those. */
+    async opencode(agentId, { action, sessionId, text, roomId }) {
+      const room = need(roomId || office.getRoom(null, agentId).id);
+      const own = room.opencode || [];
+      if (action === 'list') return { room: room.id, sessions: own };
+      if (action === 'create') {
+        if (!text?.trim()) throw new Error('text is required.');
+        const id = await createOpencode(room, text);
+        note(room, `${agentId} 開了一個 opencode session：${text.slice(0, 200)}`);
+        return { sessionId: id };
+      }
+      const id = sessionId || own.at(-1);
+      if (!id || !own.includes(id)) throw new Error('這間聊天室沒有這個 opencode session。先用 create 開一個。');
+      if (action === 'send') {
+        if (!text?.trim()) throw new Error('text is required.');
+        await connectOpencode(room);
+        await api('POST', `/api/session/${id}/prompt`, { text });
+        note(room, `${agentId} 對 opencode 輸入：${text.slice(0, 200)}`);
+        return { sessionId: id };
+      }
+      if (action !== 'read') throw new Error(`Unsupported action: ${action}`);
+      const [active, waiting, messages] = await Promise.all([
+        api('GET', '/api/session/active'), api('GET', `/api/session/${id}/permission`),
+        api('GET', `/api/session/${id}/message?limit=12&order=desc`)]);
+      return {
+        sessionId: id,
+        running: Object.hasOwn(active.data, id),
+        // Only the human may answer these, in opencode itself.
+        waitingForHuman: waiting.data.map(({ action: what, resources }) => ({ action: what, resources })),
+        messages: messages.data.reverse().map(summary).filter((m) => m.text),
+      };
+    },
+  };
+}
+
+function summary(m) {
+  const text = m.text ?? (m.content || []).map((p) => (p.type === 'text' ? p.text : p.type === 'tool' ? `[工具 ${p.name}]` : '')).filter(Boolean).join('\n');
+  const error = m.error?.message ? `\n[錯誤] ${m.error.message}` : '';
+  return { type: m.type, text: ((text || '') + error).trim().slice(0, 4000) };
+}

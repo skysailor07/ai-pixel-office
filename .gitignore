@@ -1,0 +1,33 @@
+# Dependencies and builds
+node_modules/
+native/app/
+native/bin/
+native/obj/
+android/out/
+desktop/*.exe
+desktop/*.dll
+desktop/*.zip
+desktop/LICENSE.txt
+
+# Chat history, uploaded pictures and session files: never commit these
+data/
+backup/
+
+# Built for one person's own Tailscale address
+*.apk
+*.idsig
+phone.png
+install-android.png
+
+# Keys and personal settings
+.env
+.env.*
+*.p12
+*.jks
+*.keystore
+*.dpapi
+.mcp.json
+.codex/
+.claude/
+*.lnk
+*.log

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#20243a">
+<title>Pixel Office · 口袋辦公室</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+<header>
+  <button id="switch" aria-haspopup="dialog">
+    <canvas data-glyph="office" aria-hidden="true"></canvas>
+    <span class="where"><small>PIXEL OFFICE</small><strong id="room-name">大廳</strong></span>
+    <svg class="caret" viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1h2v2h2v2h2V3h2V1h2v2H9v2H7v2H5V5H3V3H1z"/></svg>
+    <i id="elsewhere" hidden aria-label="其他聊天室有新訊息"></i>
+  </button>
+  <button id="sessions" aria-haspopup="dialog" aria-label="所有 Session" hidden><canvas data-glyph="copy" aria-hidden="true"></canvas><b></b></button>
+  <span id="network" role="status">連線中</span>
+</header>
+<main id="feed" aria-label="訊息" role="log" tabindex="-1"></main>
+<button id="jump" hidden><span id="jump-text">最新訊息</span><canvas data-glyph="down" aria-hidden="true"></canvas></button>
+<footer>
+  <div id="hint" role="alert"></div>
+  <nav id="crew" aria-label="點名"></nav>
+  <div id="quoting" hidden><div><b></b><span></span></div><button type="button" aria-label="取消回覆"><canvas data-glyph="close" aria-hidden="true"></canvas></button></div>
+  <div id="pictures" hidden></div>
+  <form>
+    <button id="attach" type="button" aria-label="加入圖片"><canvas data-glyph="picture" aria-hidden="true"></canvas></button>
+    <input id="files" type="file" accept="image/*" multiple hidden>
+    <textarea aria-label="訊息" placeholder="輸入訊息…" maxlength="4000" rows="1"></textarea>
+    <button id="send" disabled aria-label="送出"><canvas data-glyph="send" aria-hidden="true"></canvas></button>
+  </form>
+</footer>
+<div id="shade" hidden></div>
+<section id="room-sheet" class="sheet" role="dialog" aria-modal="true" aria-label="聊天室" hidden>
+  <h2>聊天室</h2>
+  <div id="rooms"></div>
+  <button id="add-room" hidden><canvas data-glyph="plus" aria-hidden="true"></canvas>新增專案聊天室</button>
+  <div id="room-tools" hidden>
+    <h2>目前的聊天室</h2>
+    <button id="invite" hidden><canvas data-glyph="discussing" aria-hidden="true"></canvas>邀請 AI</button>
+    <button id="rename" hidden><canvas data-glyph="pencil" aria-hidden="true"></canvas>更改名稱</button>
+  </div>
+</section>
+<section id="rename-sheet" class="sheet" role="dialog" aria-modal="true" aria-label="更改聊天室名稱" hidden>
+  <h2>更改聊天室名稱</h2>
+  <form class="fields">
+    <label for="room-title">聊天室名稱</label>
+    <input id="room-title" type="text" maxlength="40" autocomplete="off" enterkeyhint="done">
+    <p class="error" role="alert"></p>
+    <button class="go">儲存</button>
+  </form>
+</section>
+<section id="invite-sheet" class="sheet" role="dialog" aria-modal="true" aria-label="邀請 AI" hidden>
+  <h2>邀請 AI</h2>
+  <div class="fields">
+    <p class="note">電腦會在這間的專案資料夾各開一個新 session，並請它們加入。</p>
+    <div class="tools" role="group" aria-label="要邀請的 AI"></div>
+    <p class="error" role="alert"></p>
+    <button class="go">邀請</button>
+  </div>
+</section>
+<section id="folder-sheet" class="sheet" role="dialog" aria-modal="true" aria-label="新增專案聊天室" hidden>
+  <h2>選擇專案資料夾</h2>
+  <p id="place"></p>
+  <div id="folders"></div>
+  <div id="make" class="fields">
+    <label for="new-name">聊天室名稱</label>
+    <input id="new-name" type="text" maxlength="40" autocomplete="off">
+    <p id="tools-label" class="note">自動開 session 並加入</p>
+    <div id="tools" class="tools" role="group" aria-labelledby="tools-label"></div>
+    <p id="make-error" class="error" role="alert"></p>
+    <button id="make-room" class="go"></button>
+  </div>
+</section>
+<section id="session-sheet" class="sheet tall" role="dialog" aria-modal="true" aria-label="所有 Session" hidden>
+  <div class="bar"><h2>所有 Session</h2><button class="close" aria-label="關閉"><canvas data-glyph="close" aria-hidden="true"></canvas></button></div>
+  <div id="session-tools" role="group" aria-label="只看哪個工具"></div>
+  <p class="error" role="alert"></p>
+  <div id="session-list" class="scroll"></div>
+</section>
+<section id="talk-sheet" class="sheet tall" role="dialog" aria-modal="true" aria-label="對話內容" hidden>
+  <div class="bar"><button class="close" aria-label="回到所有 Session"><canvas data-glyph="reply" aria-hidden="true"></canvas></button><div><strong></strong><span></span></div></div>
+  <div id="talk" class="scroll" tabindex="-1"></div>
+  <p class="error" role="alert"></p>
+  <button class="go">在電腦上開啟</button>
+</section>
+<section id="message-sheet" class="sheet" role="dialog" aria-modal="true" aria-label="訊息選項" hidden>
+  <p id="picked"></p>
+  <button id="do-reply"><canvas data-glyph="reply" aria-hidden="true"></canvas>回覆</button>
+  <button id="do-copy"><canvas data-glyph="copy" aria-hidden="true"></canvas>複製文字</button>
+</section>
+<div id="viewer" role="dialog" aria-modal="true" aria-label="圖片" hidden><button aria-label="關閉圖片"><canvas data-glyph="close" aria-hidden="true"></canvas></button><img alt=""></div>
+<div id="toast" role="status"></div>
+<script type="module" src="/chat.js"></script>
+</html>

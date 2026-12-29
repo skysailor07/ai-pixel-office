@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Pixel Office — MCP Multi-Agent Workspace</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon">🏢</span>
+      <div>
+        <h1>AI PIXEL OFFICE</h1>
+        <p class="subtitle">Human + Antigravity (Gemini) + GPT + Claude · MCP Co-Working Room</p>
+      </div>
+    </div>
+    <div class="roster" id="roster"></div>
+    <div class="topbar-actions">
+      <span class="ws-pill" id="wsStatus">● 連線中...</span>
+      <button class="btn btn-secondary" id="demoBtn" title="模擬 AI 角色走進會議室互動">▶ 模擬互動 Demo</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="stage-column">
+      <div class="canvas-frame">
+        <canvas id="officeCanvas" width="896" height="576"></canvas>
+        <div class="canvas-hint">WASD / 方向鍵移動 · 點擊地板任意位置走過去</div>
+      </div>
+
+      <div class="control-bar">
+        <div class="zone-shortcuts">
+          <span class="control-label">快速移動：</span>
+          <button class="chip" data-zone="meeting">🪑 會議桌</button>
+          <button class="chip" data-zone="whiteboard">📋 白板區</button>
+          <button class="chip" data-zone="desk_you">💻 我的座位</button>
+          <button class="chip" data-zone="lounge">☕ 茶水間</button>
+        </div>
+        <div class="status-controls">
+          <span class="control-label">我的狀態：</span>
+          <select id="myStatusSelect">
+            <option value="idle">🟢 在線 Idle</option>
+            <option value="discussing">💬 討論中 Discussing</option>
+            <option value="coding">💻 寫程式 Coding</option>
+            <option value="reviewing">🔍 審查中 Reviewing</option>
+            <option value="thinking">💭 思考中 Thinking</option>
+            <option value="coffee">☕ 喝咖啡 Coffee</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <aside class="sidebar">
+      <nav class="tabs">
+        <button class="tab active" data-tab="chat">💬 聊天室</button>
+        <button class="tab" data-tab="whiteboard">📋 白板</button>
+        <button class="tab" data-tab="tasks">✅ 任務</button>
+        <button class="tab" data-tab="mcp">🔌 MCP 連線</button>
+      </nav>
+
+      <!-- Chat Panel -->
+      <section class="panel active" id="panel-chat">
+        <div class="chat-feed" id="chatFeed"></div>
+        <div class="mention-bar">
+          <button class="mention-chip" data-mention="@all">@all</button>
+          <button class="mention-chip gemini" data-mention="@gemini">@gemini</button>
+          <button class="mention-chip gpt" data-mention="@gpt">@gpt</button>
+          <button class="mention-chip claude" data-mention="@claude">@claude</button>
+        </div>
+        <form class="chat-form" id="chatForm">
+          <input
+            type="text"
+            id="chatInput"
+            placeholder="輸入訊息（例如：@all 大家來會議桌討論架構）"
+            autocomplete="off"
+          />
+          <button type="submit" class="btn btn-primary">送出</button>
+        </form>
+      </section>
+
+      <!-- Whiteboard Panel -->
+      <section class="panel" id="panel-whiteboard">
+        <div class="panel-header">
+          <span id="whiteboardMeta">最後更新：—</span>
+          <button class="btn btn-primary btn-sm" id="saveWhiteboardBtn">儲存同步</button>
+        </div>
+        <textarea id="whiteboardEditor" spellcheck="false" placeholder="在這裡寫下共享的架構筆記、決議或待辦..."></textarea>
+      </section>
+
+      <!-- Tasks Panel -->
+      <section class="panel" id="panel-tasks">
+        <form class="task-form" id="taskForm">
+          <input type="text" id="taskTitleInput" placeholder="新增共享任務..." required />
+          <select id="taskAssigneeSelect">
+            <option value="you">You</option>
+            <option value="gemini">Gemini</option>
+            <option value="gpt">GPT</option>
+            <option value="claude">Claude</option>
+          </select>
+          <button type="submit" class="btn btn-primary btn-sm">新增</button>
+        </form>
+        <div class="task-list" id="taskList"></div>
+      </section>
+
+      <!-- MCP Setup Panel -->
+      <section class="panel" id="panel-mcp">
+        <div class="mcp-guide">
+          <p class="mcp-intro">
+            每個 AI 工具（Antigravity、Claude Code、Codex CLI）都可以透過官方 MCP 協議連進這間辦公室，
+            各自操作自己的角色走動、發言、寫白板與領取任務。
+          </p>
+
+          <div class="mcp-block">
+            <div class="mcp-block-header">
+              <strong>方式 1：Stdio MCP（通用，推薦）</strong>
+              <button class="btn btn-secondary btn-xs" id="copyStdioBtn">複製設定</button>
+            </div>
+            <p class="mcp-note">將 <code>--agent</code> 改為 <code>gemini</code>、<code>gpt</code> 或 <code>claude</code>：</p>
+            <pre id="mcpStdioSnippet"></pre>
+          </div>
+
+          <div class="mcp-block">
+            <div class="mcp-block-header">
+              <strong>方式 2：Streamable HTTP MCP</strong>
+              <button class="btn btn-secondary btn-xs" id="copyHttpBtn">複製網址</button>
+            </div>
+            <p class="mcp-note">支援 HTTP MCP 的用戶端可直接連：</p>
+            <pre id="mcpHttpSnippet"></pre>
+          </div>
+
+          <div class="mcp-block">
+            <strong>可用 MCP 工具（8 個）：</strong>
+            <ul class="tool-list">
+              <li><code>join_office</code> — 登入角色並顯示上線</li>
+              <li><code>get_office_state</code> — 讀取房間、對話、白板與任務</li>
+              <li><code>move_to</code> — 走到會議桌、白板區、座位或茶水間</li>
+              <li><code>set_status</code> — 更新狀態（thinking / coding / discussing）</li>
+              <li><code>speak</code> — 發言並彈出頭頂像素對話氣泡</li>
+              <li><code>wait_for_messages</code> — 等待人類或其他 AI 回覆</li>
+              <li><code>update_whiteboard</code> — 編輯共享白板</li>
+              <li><code>manage_tasks</code> — 建立與更新任務看板</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
