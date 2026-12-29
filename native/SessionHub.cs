@@ -80,6 +80,7 @@ public partial class MainWindow
     List<SessionInfo> sessions = [];
     List<SessionView> sessionViews = [];
     SessionView? shownSession;
+    string? moveSure; // the conversation whose move was asked for once
     string sessionTool = "", linesShown = "";
     bool loadingSessions, sessionsAtBottom = true;
 
@@ -333,6 +334,8 @@ public partial class MainWindow
         SessionDetails.Text = shownSession?.Details ?? "按一下看內容，按兩下直接開到那個 App";
         SessionOpen.Visibility = shownSession == null ? Visibility.Collapsed : Visibility.Visible;
         SessionOpenText.Text = "開啟 " + shownSession?.AppName;
+        SessionMove.Visibility = shownSession?.Info.Move == true ? Visibility.Visible : Visibility.Collapsed;
+        if (SessionMove.IsEnabled) SessionMoveText.Text = shownSession != null && moveSure == shownSession.Key ? "確定搬移" : "搬到桌面 App";
         ShowSessionComposer();
     }
 
@@ -373,6 +376,7 @@ public partial class MainWindow
     {
         if (updating || SessionList.SelectedItem is not SessionView picked || picked.Key == shownSession?.Key) return;
         shownSession = picked;
+        moveSure = null;
         sessionsAtBottom = true;
         SessionLines.ItemsSource = null;
         SessionNoLines.Visibility = Visibility.Collapsed;
@@ -393,6 +397,33 @@ public partial class MainWindow
     }
 
     async void SessionOpenClick(object sender, RoutedEventArgs e) => await OpenSessionAsync();
+
+    // Asked twice: after the move, nothing can be sent to it from here any more.
+    async void SessionMoveClick(object sender, RoutedEventArgs e)
+    {
+        if (shownSession is not { } target) return;
+        SessionOpenError.Text = SessionOpenNote.Text = "";
+        if (moveSure != target.Key)
+        {
+            moveSure = target.Key;
+            SessionOpenNote.Text = "搬過去後，就不能再從這裡傳文字和圖片，要到 Claude App 輸入。確定的話再按一次。";
+            ShowSessionHeader();
+            return;
+        }
+        moveSure = null;
+        SessionMove.IsEnabled = false;
+        SessionMoveText.Text = "搬移中…";
+        var (ok, text) = (false, "無法確認有沒有搬成，請確認伺服器有在執行。");
+        try
+        {
+            AllowSetForegroundWindow(-1);
+            (ok, text) = await client.MoveSessionAsync(target.Info.Tool, target.Info.Id);
+        }
+        catch (Exception problem) when (problem is HttpRequestException or TaskCanceledException) { }
+        SessionMove.IsEnabled = true;
+        ShowSessionHeader();
+        if (shownSession?.Key == target.Key) (ok ? SessionOpenNote : SessionOpenError).Text = text;
+    }
 
     async Task OpenSessionAsync()
     {

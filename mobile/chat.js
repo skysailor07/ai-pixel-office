@@ -553,7 +553,8 @@ function toast(text) {
 const apps = {antigravity:['Antigravity', 'gemini'], claude:['Claude', 'claude'], codex:['Codex', 'gpt'], opencode:['opencode', 'opencode']};
 const appName = s => apps[s.tool][0] + (s.where === 'terminal' ? '（終端機）' : '');
 const sessionList = $('#session-list'), sessionError = sessionSheet.querySelector('.error');
-const talk = $('#talk'), talkError = talkSheet.querySelector('.error'), openTalk = talkSheet.querySelector('.go');
+let moveSure = ''; // the conversation whose move was asked for once
+const talk = $('#talk'), talkError = talkSheet.querySelector('.error'), openTalk = talkSheet.querySelector('.open'), moveTalk = $('#talk-move');
 let sessions = null, onlyTool = '', sessionTimer, loadingSessions = false;
 let talking = null, talkVersion = '', talkStuck = true; // the conversation on screen
 
@@ -668,6 +669,8 @@ function updateTalk() {
   talkSend.disabled = busy || Boolean(rule?.blocked) || photosHere.some(p => !p.id) || !talkText.value.trim() && !photosHere.length;
   draw(talkSend.firstElementChild, 'send', {tint:talkSend.disabled ? '#a5adc6' : '#1b1b2a'});
   openTalk.classList.toggle('quiet', !talkForm.hidden);
+  moveTalk.hidden = !talking.move;
+  if (!moveTalk.disabled) moveTalk.textContent = moveSure === talking.id ? '確定搬移' : '搬到 Claude 桌面 App';
   talkText.style.height = 'auto';
   talkText.style.height = talkText.scrollHeight + 4 + 'px';
 }
@@ -731,6 +734,7 @@ function showTalk(s) {
   talkStuck = true;
   talkError.textContent = '';
   openTalk.disabled = false;
+  moveSure = '';
   talkText.value = talkDrafts[talkKey(s)]?.text || '';
   talk.replaceChildren(element('p', 'none', '讀取中…'));
   swapSheet(talkSheet);
@@ -806,6 +810,33 @@ function renderTalk(messages, s) {
 // The keyboard or a longer draft takes room away; keep the newest words in view.
 new ResizeObserver(() => { if (talkStuck) talk.scrollTop = talk.scrollHeight; }).observe(talk);
 talk.addEventListener('scroll', () => { talkStuck = talk.scrollHeight - talk.scrollTop - talk.clientHeight < 70; }, {passive:true});
+// Asked twice: after the move, nothing can be sent to it from here any more.
+moveTalk.onclick = async () => {
+  const target = talking;
+  if (moveSure !== target.id) {
+    moveSure = target.id;
+    talkError.textContent = '搬過去後，就不能再從這裡傳文字和圖片，要到 Claude App 輸入。確定的話再按一次。';
+    return updateTalk();
+  }
+  moveSure = '';
+  moveTalk.disabled = true;
+  moveTalk.textContent = '搬移中…';
+  talkError.textContent = talkError.dataset.reading = '';
+  let problem = '', note = '';
+  try {
+    const res = await fetch(`/sessions/${target.tool}/${target.id}/move`, {
+      method:'POST', headers:{'Content-Type':'application/json', 'X-Office':'mobile'}, body:'{}', signal:AbortSignal.timeout(65000)
+    });
+    if (res.status === 409) problem = (await res.json()).error;
+    else if (!res.ok) throw Error();
+    else note = (await res.json()).note;
+  } catch { problem ||= '無法確認有沒有搬成，請看一下電腦。'; }
+  moveTalk.disabled = false;
+  if (talking) updateTalk();
+  if (!problem) toast(note);
+  else if (talking?.id === target.id) talkError.textContent = problem;
+  else toast(problem);
+};
 openTalk.onclick = async () => {
   const target = talking;
   openTalk.disabled = true;

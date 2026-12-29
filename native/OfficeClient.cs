@@ -86,6 +86,8 @@ public sealed class SessionInfo
     public string Where { get; set; } = "app";
     public double Updated { get; set; }
     public SendRule? Send { get; set; }
+    /// <summary>Whether it can move from the terminal to the Claude desktop app.</summary>
+    public bool Move { get; set; }
 }
 
 /// <summary>Whether a conversation takes text right now. An older server sends none at all.</summary>
@@ -262,14 +264,19 @@ public sealed class OfficeClient
     }
 
     /// <summary>Shows a conversation in its own app. Returns what to do next, or what went wrong.</summary>
-    public async Task<(bool Ok, string Text)> OpenSessionAsync(string tool, string id)
+    public Task<(bool Ok, string Text)> OpenSessionAsync(string tool, string id) => AskSessionAsync(tool, id, "open", "沒有開成，請再試一次。");
+
+    /// <summary>Moves a closed terminal conversation to the Claude desktop app.</summary>
+    public Task<(bool Ok, string Text)> MoveSessionAsync(string tool, string id) => AskSessionAsync(tool, id, "move", "沒有搬成，請再試一次。");
+
+    async Task<(bool Ok, string Text)> AskSessionAsync(string tool, string id, string what, string failed)
     {
         using var patient = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(100) };
-        using var response = await patient.PostAsync(SessionUri(tool, id, "open"), null);
+        using var response = await patient.PostAsync(SessionUri(tool, id, what), null);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(Json);
         string Read(string name) => body.TryGetProperty(name, out var value) ? value.GetString() ?? "" : "";
         if (response.IsSuccessStatusCode) return (true, Read("note"));
-        return (false, Read("error") is { Length: > 0 } error ? error : "沒有開成，請再試一次。");
+        return (false, Read("error") is { Length: > 0 } error ? error : failed);
     }
 
     /// <summary>How sending went. <c>Unsure</c> means the text may have arrived anyway.</summary>

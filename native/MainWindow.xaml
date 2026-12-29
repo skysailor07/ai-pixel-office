@@ -592,6 +592,7 @@
             <DockPanel Grid.Column="1" Margin="16,0,0,0">
               <DockPanel DockPanel.Dock="Top" MinHeight="44" Margin="0,0,0,10">
                 <Button x:Name="SessionOpen" DockPanel.Dock="Right" Style="{StaticResource Primary}" Click="SessionOpenClick" AutomationProperties.Name="開啟對話" VerticalAlignment="Center" Margin="12,0,0,0"><TextBlock x:Name="SessionOpenText" FontSize="13.5"/></Button>
+                <Button x:Name="SessionMove" DockPanel.Dock="Right" Click="SessionMoveClick" AutomationProperties.Name="搬到 Claude 桌面 App" ToolTip="把這個終端機對話搬到 Claude 桌面 App 的側欄" VerticalAlignment="Center" Margin="12,0,0,0" Visibility="Collapsed"><TextBlock x:Name="SessionMoveText" FontSize="13.5"/></Button>
                 <StackPanel VerticalAlignment="Center">
                   <TextBlock x:Name="SessionTitle" FontSize="16" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
                   <TextBlock x:Name="SessionDetails" FontSize="12" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>

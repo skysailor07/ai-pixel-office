@@ -48,6 +48,9 @@ export function claudeResumeJob(id, title, cwd) {
   return { title: `Claude - ${title}`, cwd, command: claudeProgram(), args: ['--resume', id] };
 }
 
+/** Claude's own way to hand a closed terminal conversation to its desktop app. It insists on a real terminal, which closes when it is done. */
+export const claudeDesktopJob = (id, title, cwd) => ({ ...claudeResumeJob(id, title, cwd), title: '搬到 Claude 桌面 App', args: ['--desktop', '--resume', id] });
+
 const mcpArgs = (agentId, room, url) => [MCP_SCRIPT, '--agent', agentId, '--room', room.id, '--url', url];
 
 /** The exact program and arguments for a terminal tool. Kept separate so it can be tested without opening windows. */

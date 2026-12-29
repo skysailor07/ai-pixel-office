@@ -154,6 +154,14 @@ app.post('/api/sessions/:tool/:id/open', async (req, res) => {
   }
 });
 
+app.post('/api/sessions/:tool/:id/move', async (req, res) => {
+  try {
+    res.json({ ok: true, ...(await sessionList.move(req.params.tool, req.params.id)) });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
 app.post('/api/sessions/:tool/:id/send', async (req, res) => {
   try {
     const { text, requestId, images } = req.body || {};

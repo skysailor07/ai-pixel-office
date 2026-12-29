@@ -146,6 +146,26 @@ test('Codex and Antigravity conversations that only wait are on standby', async 
   assert.ok(closed.sessions.every(s => s.status === 'idle'));
 });
 
+test('only a closed terminal conversation of Claude moves to the desktop app, and it is seen to arrive', async t => {
+  const home = fakeHome(t), jobs = [], folders = [];
+  let arrives = false;
+  const hub = make(home, {moveWait:1, desktopJob:(id, title, cwd) => ({id, title, cwd}), terminal:async job => {
+    jobs.push(job.id);
+    folders.push(job.cwd);
+    if (arrives) fs.writeFileSync(path.join(home, 'AppData/Local/Claude-Data/x/claude-code-sessions/a/b/local_moved.json'), JSON.stringify({sessionId:'local_moved', cliSessionId:job.id, title:'t', cwd:job.cwd, lastActivityAt:NOW}));
+  }});
+  assert.deepEqual((await hub.list(24)).sessions.filter(s => s.move).map(s => s.id), ['c-old']);
+  for (const [tool, id] of [['claude', 'c-app'], ['claude', 'c-term'], ['claude', 'c-sleep'], ['codex', 'done'], ['claude', 'gone']]) await assert.rejects(hub.move(tool, id));
+  assert.deepEqual(jobs, []);
+  await assert.rejects(hub.move('claude', 'c-old'), /還沒有/);
+  arrives = true;
+  assert.equal((await hub.move('claude', 'c-old')).moved, true);
+  const moved = (await hub.list(24)).sessions.find(s => s.id === 'c-old');
+  // It stays in the project it was started in.
+  assert.deepEqual([moved.where, moved.move, moved.cwd, folders], ['app', undefined, 'C:\\p', ['C:\\p', 'C:\\p']]);
+  assert.match(moved.send.blocked, /桌面版/);
+});
+
 test('only a shell that Claude started for a command counts as a command left running', () => {
   const {names, shells} = readPrograms('10,1,0,claude.exe\r\n11,10,0,node.exe\r\n12,10,0,powershell.exe\r\n20,1,0,Claude.exe\r\n21,20,1,bash.exe\r\n22,21,1,bash.exe\r\n30,1,1,notepad.exe\r\n');
   assert.equal(names.get(20), 'claude.exe');

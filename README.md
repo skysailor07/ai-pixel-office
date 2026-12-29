@@ -54,6 +54,8 @@ dotnet publish native -c Release -o native/app
 
   「背景待命」是對話還開著、但只是在等，例如在等聊天室訊息，不算在「執行中」的數量裡。Claude 和 Antigravity 是這一輪做完了，但留了指令在背景跑，或正在用聊天室工具等訊息；Codex 是停在「等待」超過一分鐘，看不出是在等聊天室還是在等跑很久的指令。待命時 Codex 可以傳文字（會排隊），Claude 和 Antigravity 不能傳。Claude 的背景子代理和排程喚醒認不出來，會照一般閒置顯示。
 
+  **搬到桌面 App**：已經關閉的 Claude 終端機對話會多一個按鈕，按兩次就用官方的 [`claude --desktop --resume`](https://code.claude.com/docs/en/cli-reference) 搬到 Claude 桌面 App 的側欄。會短暫開一個終端機分頁。搬過去後就算桌面版對話，不能再從這裡傳訊息。
+
   子代理、opencode 在背後開的 Claude、用指令跑的背景程序不會列出來。Codex 超過 15 分鐘沒有動靜、也不是在等待時，會算閒置。程式在 `src/session-list.mjs`。
 - **傳文字和圖片給現有對話**：在「所有 Session」選一個對話，在內容下方輸入，按 Enter 送出、Shift+Enter 換行。文字最多 4000 字。圖片可以按 Ctrl+V 貼上、拖進視窗或按迴紋針選取，一次最多 6 張，每張 20 MB 以內，可以不加文字。失敗時文字和圖片都會留著並顯示原因。
 

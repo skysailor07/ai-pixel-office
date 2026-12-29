@@ -90,7 +90,8 @@
     <textarea aria-label="傳給這個對話的文字" placeholder="傳訊息給這個對話…" maxlength="4000" rows="1"></textarea>
     <button id="talk-send" disabled aria-label="傳給這個對話"><canvas data-glyph="send" aria-hidden="true"></canvas></button>
   </form>
-  <button class="go">在電腦上開啟</button>
+  <button id="talk-move" class="go quiet" hidden>搬到 Claude 桌面 App</button>
+  <button class="go open">在電腦上開啟</button>
 </section>
 <section id="message-sheet" class="sheet" role="dialog" aria-modal="true" aria-label="訊息選項" hidden>
   <p id="picked"></p>

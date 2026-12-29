@@ -155,8 +155,8 @@ export function mobileApp({ login, hosts, backend = office, home = os.homedir() 
   app.get('/sessions', async (_req, res) => {
     const { sessions, errors } = await request('/api/sessions', undefined, undefined, 15000);
     res.json({
-      sessions: sessions.map(({ tool, id, title, cwd, status, where, updated, send }) =>
-        ({ tool, id, title, folder: path.win32.basename(cwd), status, where, updated, send })),
+      sessions: sessions.map(({ tool, id, title, cwd, status, where, updated, send, move }) =>
+        ({ tool, id, title, folder: path.win32.basename(cwd), status, where, updated, send, move })),
       errors: errors.map(e => e.split('：')[0])
     });
   });
@@ -182,6 +182,17 @@ export function mobileApp({ login, hosts, backend = office, home = os.homedir() 
     try {
       const { note } = await request(route + '/open', {}, undefined, 100000);
       res.json({ opened: true, note });
+    } catch (error) {
+      if (!error.reason) throw error;
+      res.status(409).json({ error: error.reason });
+    }
+  });
+  app.post('/sessions/:tool/:id/move', async (req, res) => {
+    const route = sessionRoute(req.params);
+    if (!route) return res.sendStatus(400);
+    try {
+      const { note } = await request(route + '/move', {}, undefined, 60000);
+      res.json({ note });
     } catch (error) {
       if (!error.reason) throw error;
       res.status(409).json({ error: error.reason });

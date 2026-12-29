@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { agyResumeJob, claudeResumeJob, opencodeApi, openTerminal } from './sessions.mjs';
+import { agyResumeJob, claudeDesktopJob, claudeResumeJob, opencodeApi, openTerminal } from './sessions.mjs';
 import { MAX_IMAGE_BYTES, asImage, readImage } from './images.mjs';
 import { SendError, createSender, sendRule } from './session-send.mjs';
 
@@ -236,6 +236,8 @@ function claudeReader(home) {
 
   return {
     ...log,
+    /** Whether the desktop app has this conversation in its own list. */
+    inApp: (id) => desktop().some((s) => s.cliSessionId === id && !s.isArchived),
     list({ since, programs }) {
       const out = [], seen = new Set(), known = desktop(), files = new Map(logs().map((f) => [path.basename(f, '.jsonl'), f]));
       for (const f of list(path.join(dir, 'sessions'))) {
@@ -460,6 +462,9 @@ function focusTerminal({ pid = 0, title }) {
   });
 }
 
+/** Only a terminal conversation of Claude that nothing has open any more can go to the Claude desktop app. */
+const canMove = (s) => s.tool === 'claude' && s.where === 'terminal' && s.status === 'idle' && !s.pid && !s.background;
+
 /** Only starts Antigravity itself, or shows it when it is running. It has no documented way to go to one conversation. */
 function openAntigravity() {
   const exe = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Programs', 'antigravity', 'Antigravity.exe');
@@ -471,7 +476,8 @@ function openAntigravity() {
 }
 
 export function createSessionList({ dataDir, home = os.homedir(), programs = runningPrograms, exists = processExists, patience = 1000, link = openLink, focus = focusTerminal,
-  antigravity = openAntigravity, terminal = openTerminal, api = opencodeApi, now = Date.now, ...sending }) {
+  antigravity = openAntigravity, terminal = openTerminal, api = opencodeApi, now = Date.now, desktopJob = claudeDesktopJob, moveWait = 500, ...sending }) {
+  const moving = new Set();
   const readers = { antigravity: antigravityReader(home), claude: claudeReader(home), codex: codexReader(home), opencode: opencodeReader(home) };
   let seen = null, seenAt = 0, asking = null;
   /** Windows can take many seconds to name its programs when the computer is busy, so never hold the list up for that. */
@@ -519,7 +525,7 @@ export function createSessionList({ dataDir, home = os.homedir(), programs = run
     for (const [tool, source] of Object.entries(readers)) {
       // One tool changing its format must not hide the others.
       try {
-        for (const s of source.list(context)) { const whole = complete(tool, s); sessions.push({ ...whole, send: sendRule(whole) }); }
+        for (const s of source.list(context)) { const whole = complete(tool, s); sessions.push({ ...whole, send: sendRule(whole), ...(canMove(whole) && { move: true }) }); }
       } catch (err) { errors.push(`${APPS[tool]}：${err.message}`); }
     }
     const rank = (s) => (s.status === 'idle' ? 2 : s.status === 'standby' ? 1 : 0);
@@ -537,6 +543,21 @@ export function createSessionList({ dataDir, home = os.homedir(), programs = run
       if (found?.path) return readImage(found.path);
       if (!found?.data || found.data.length > MAX_IMAGE_BYTES * 1.4) throw new Error('這個對話沒有這張圖片。');
       return asImage(Buffer.from(found.data, 'base64'));
+    },
+    /** Moves a conversation from the terminal to the Claude desktop app, and waits until it is there. */
+    async move(tool, id) {
+      const s = await find(tool, id);
+      if (!canMove(s)) throw new Error('只有已經關閉的 Claude 終端機對話可以搬。如果它還開著，請先關掉那個終端機視窗。');
+      if (moving.has(id)) throw new Error('正在搬移，請等它完成。');
+      moving.add(id);
+      try {
+        await terminal(desktopJob(id, oneLine(s.title), s.cwd), dataDir);
+        for (let i = 0; i < 60; i++) {
+          if (readers.claude.inApp(id)) return { moved: true, note: '已搬到 Claude 桌面 App，之後請在那裡輸入。' };
+          await new Promise((resolve) => setTimeout(resolve, moveWait));
+        }
+      } finally { moving.delete(id); }
+      throw new Error('還沒有在 Claude 桌面 App 看到這個對話，請看一下電腦上剛開的終端機分頁。');
     },
     async open(tool, id) {
       const s = await find(tool, id);

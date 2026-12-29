@@ -197,6 +197,7 @@ test('the phone can read and open AI conversations without seeing where they liv
     if (req.params.id === 'gone') return res.status(400).json({ok:false, error:'找不到這個對話'});
     res.json({ok:true, opened:true, note:'N', path:'C:\\private'});
   });
+  mock.post('/api/sessions/:tool/:id/move', (req, res) => req.params.id === 'gone' ? res.status(400).json({ok:false, error:'還開著'}) : res.json({ok:true, moved:true, note:'M', path:'C:\\private'}));
   const hosts = [], url = await listen(mobileApp({login:'owner', hosts, backend:await listen(mock)}));
   hosts.push(new URL(url).host);
   const headers = {'Tailscale-User-Login':'owner'}, get = route => fetch(url + route, {headers});
@@ -221,6 +222,10 @@ test('the phone can read and open AI conversations without seeing where they liv
   assert.equal(failed.status, 409);
   assert.deepEqual(await failed.json(), {error:'找不到這個對話'});
   assert.deepEqual(opened, ['claude/a-1', 'codex/gone']);
+  assert.equal((await open('/sessions/claude/a-1/move', {origin:'http://other'})).status, 403);
+  assert.equal((await open('/sessions/cmd/a-1/move')).status, 400);
+  assert.deepEqual(await (await open('/sessions/claude/a-1/move')).json(), {note:'M'});
+  assert.deepEqual(await (await open('/sessions/claude/gone/move')).json(), {error:'還開著'});
 });
 
 test('the phone can send text to a conversation, under the same access rules', async t => {
