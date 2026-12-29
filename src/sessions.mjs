@@ -24,7 +24,9 @@ export function inviteText(room, agentId) {
   return `請用 ai-pixel-office 的 join_office 加入聊天室「${room.name}」（room: "${room.id}"），你的角色是 ${agentId}。\n`
     + `專案資料夾：${room.projectPath}，請在這裡工作。\n`
     + '先用 get_office_state 看最近的訊息、白板和任務，再用 wait_for_messages（mention_only: true）等訊息；'
-    + '訊息裡有圖片時用 view_image 看。有人 @你 或 @all 時都要用 speak 回覆，然後繼續等，直到我叫你停。';
+    + '訊息裡有圖片時用 view_image 看。有人 @你 或 @all 時都要用 speak 回覆，然後繼續等，直到我叫你停。'
+    // opencode sessions in one folder share a connection, so its default room may be that of another session.
+    + (agentId === 'opencode' ? `\n每次用 ai-pixel-office 的工具，只要有 room 參數就一定要填 "${room.id}"，因為同一個資料夾可能有別的聊天室。` : '');
 }
 
 const claudeProgram = () => find('Claude Code', [npm('@anthropic-ai', 'claude-code', 'bin', 'claude.exe'), path.join(os.homedir(), '.local', 'bin', 'claude.exe')]);

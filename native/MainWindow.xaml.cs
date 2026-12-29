@@ -397,10 +397,19 @@ public partial class MainWindow : Window
 
     string[] PickedTools() => [.. SessionPicks.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (string)c.Tag)];
 
+    /// <summary>The folder's name, with a number behind it when a room already has that name.</summary>
+    string FreeRoomName(string name)
+    {
+        var free = name[..Math.Min(name.Length, 40)];
+        for (var n = 2; rooms.Any(r => r.Name.Equals(free, StringComparison.OrdinalIgnoreCase)); n++)
+            free = $"{name[..Math.Min(name.Length, 39 - n.ToString().Length)]} {n}";
+        return free;
+    }
+
     async void PickFolderClick(object sender, RoutedEventArgs e) => await OpenPickerAsync(true, "選擇專案資料夾", RoomFolder.Text.Trim(), paths =>
     {
         RoomFolder.Text = paths[0];
-        if (string.IsNullOrWhiteSpace(RoomName.Text) && Path.GetFileName(paths[0].TrimEnd('\\')) is { } name) RoomName.Text = name[..Math.Min(name.Length, 40)];
+        if (string.IsNullOrWhiteSpace(RoomName.Text) && Path.GetFileName(paths[0].TrimEnd('\\')) is { } name) RoomName.Text = FreeRoomName(name);
     });
 
     async void DialogOkClick(object sender, RoutedEventArgs e)
@@ -410,7 +419,7 @@ public partial class MainWindow : Window
         {
             var creating = dialog == RoomDialog.Create;
             DialogError.Text = name == "" ? "請輸入聊天室名稱。"
-                : rooms.Any(r => (creating || r.Id != dialogRoomId) && r.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ? "已經有同名的聊天室。"
+                : rooms.Any(r => (creating || r.Id != dialogRoomId) && r.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ? "已經有同名的聊天室，請換個名稱。同一個資料夾可以開好幾間。"
                 : creating && folder != "" && !Directory.Exists(folder) ? "找不到這個資料夾。" : "";
             if (creating && DialogError.Text == "" && folder == "" && PickedTools().Length > 0) DialogError.Text = "要自動開 session，請先選專案資料夾；不需要的話，取消下面的勾選。";
             if (DialogError.Text != "") return;

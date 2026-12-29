@@ -356,7 +356,7 @@ $('#switch').onclick = () => openSheet($('#room-sheet'));
 
 /* ---------- a new room for a project folder ---------- */
 
-const newName = $('#new-name'), makeRoom = $('#make-room'), makeError = $('#make-error');
+const newName = $('#new-name'), makeRoom = $('#make-room'), makeError = $('#make-error'), oldRoom = $('#old-room');
 let place = null, looking = 0;
 
 async function look(where) {
@@ -375,6 +375,13 @@ async function look(where) {
     if (turn === looking) makeError.textContent = '讀不到資料夾，請稍後再試。';
   }
 }
+/** The folder's name, with a number behind it when a room already has that name. */
+function freeName(name) {
+  const taken = new Set((state?.rooms || []).flatMap(r => [r.id, r.name.toLowerCase()]));
+  let free = name.slice(0, 40);
+  for (let n = 2; taken.has(free.toLowerCase()); n++) free = name.slice(0, 39 - String(n).length) + ' ' + n;
+  return free;
+}
 function showPlace(found) {
   place = found;
   const parts = found.in ? found.in.split('/') : [];
@@ -390,14 +397,15 @@ function showPlace(found) {
   if (parts.length) rows.unshift(row('回上一層', 'reply', parts.slice(0, -1).join('/'), 'up'));
   $('#folders').replaceChildren(...rows);
   $('#folders').scrollTop = 0;
-  newName.value = found.in === 'Desktop' ? '桌面' : (parts.at(-1) || '').slice(0, 40);
+  newName.value = freeName(found.in === 'Desktop' ? '桌面' : parts.at(-1) || '');
   showMake();
 }
 function showMake() {
-  newName.disabled = !place?.in || !!place.room;
+  newName.disabled = !place?.in;
+  oldRoom.hidden = !place?.room;
   $('#tools').classList.toggle('off', newName.disabled);
-  makeRoom.disabled = !place?.in || !place.room && !newName.value.trim();
-  makeRoom.textContent = !place?.in ? '先點選一個資料夾' : place.room ? '前往這個資料夾的聊天室' : '用這個資料夾開聊天室';
+  makeRoom.disabled = !place?.in || !newName.value.trim();
+  makeRoom.textContent = !place?.in ? '先點選一個資料夾' : place.room ? '在這個資料夾再開一間' : '用這個資料夾開聊天室';
 }
 const starters = ['claude', 'gpt', 'gemini', 'opencode'];
 const chosen = new Set(store.get('office-tools', ['claude', 'gpt', 'gemini']).filter(id => starters.includes(id)));
@@ -425,28 +433,30 @@ $('#add-room').onclick = () => {
   showMake();
   look('Desktop');
 };
+oldRoom.onclick = () => {
+  const id = place.room;
+  closeSheet();
+  if (id !== room) change(id);
+};
 makeRoom.onclick = async () => {
-  const known = place.room;
-  let id = known;
+  let id;
   makeRoom.disabled = true;
   makeError.textContent = '';
-  if (!id) {
-    try {
-      const res = await fetch('/folders', {
-        method:'POST', headers:{'Content-Type':'application/json', 'X-Office':'mobile'},
-        body:JSON.stringify({in:place.in, name:newName.value.trim(), tools:[...chosen]}), signal:AbortSignal.timeout(10000)
-      });
-      if (res.status === 409) throw Error('已經有同名的聊天室，請換個名稱。');
-      if (!res.ok) throw Error();
-      id = (await res.json()).id;
-    } catch (error) {
-      makeError.textContent = /名稱/.test(error.message) ? error.message : '無法確認是否建立，請先看看聊天室清單。';
-      return showMake();
-    }
+  try {
+    const res = await fetch('/folders', {
+      method:'POST', headers:{'Content-Type':'application/json', 'X-Office':'mobile'},
+      body:JSON.stringify({in:place.in, name:newName.value.trim(), tools:[...chosen]}), signal:AbortSignal.timeout(10000)
+    });
+    if (res.status === 409) throw Error('已經有同名的聊天室，請換個名稱。');
+    if (!res.ok) throw Error();
+    id = (await res.json()).id;
+  } catch (error) {
+    makeError.textContent = /名稱/.test(error.message) ? error.message : '無法確認是否建立，請先看看聊天室清單。';
+    return showMake();
   }
   closeSheet();
   if (id !== room) change(id);
-  if (!known) toast(chosen.size ? '聊天室已建立，電腦正在開 session' : '聊天室已建立');
+  toast(chosen.size ? '聊天室已建立，電腦正在開 session' : '聊天室已建立');
 };
 
 /* ---------- the room you are in ---------- */

@@ -144,8 +144,6 @@ export function mobileApp({ login, hosts, backend = office, home = os.homedir() 
     if (!Array.isArray(start) || !start.every(t => tools.includes(t))) return res.sendStatus(400);
     if (!place?.parts.length || !name || name.length > 40) return res.sendStatus(400);
     const { rooms } = await request('/api/rooms');
-    const taken = roomFor(rooms, place.full);
-    if (taken) return res.json({ id: taken.id });
     if (rooms.some(r => sameName(r, name))) return res.sendStatus(409);
     const { room } = await request('/api/rooms', { name, projectPath: place.full });
     if (start.length) startSessions(room.id, start);

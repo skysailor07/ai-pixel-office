@@ -168,8 +168,10 @@ test('rooms for project folders stay inside the home folder', async t => {
     {in:'Desktop/新專案', name:' '}, {in:'Desktop/新專案', name:'x'.repeat(41)}])
     assert.equal((await add(bad)).status, 400, JSON.stringify(bad));
   assert.equal((await add({in:'Desktop/新專案', name:'used'})).status, 409);
-  assert.deepEqual(await (await add({in:'Desktop/used', name:'again'})).json(), {id:'room-1'});
   assert.deepEqual(made, []);
+  // A folder that has a room may get another one.
+  assert.deepEqual(await (await add({in:'Desktop/used', name:'used 2'})).json(), {id:'room-2'});
+  assert.deepEqual(made.splice(0), [{name:'used 2', projectPath:path.join(home,'Desktop','used')}]);
   assert.deepEqual(await (await add({in:'Desktop/新專案', name:' 新專案 '})).json(), {id:'room-2'});
   assert.deepEqual(made, [{name:'新專案', projectPath:path.join(home,'Desktop','新專案')}]);
   assert.equal(started, undefined);
