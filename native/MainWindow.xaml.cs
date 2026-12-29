@@ -721,9 +721,12 @@ public partial class MainWindow : Window
 
     bool CanDrop => Overlay.Visibility != Visibility.Visible && Picker.Visibility != Visibility.Visible && (HubOpen ? SessionTakesPictures : roomId != null);
 
+    bool filesOver;
+
     // Preview events, because the text box would otherwise refuse dropped files.
     void FilesOver(object sender, DragEventArgs e)
     {
+        filesOver = true;
         if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
         var allowed = CanDrop;
         e.Effects = !allowed ? DragDropEffects.None : e.AllowedEffects.HasFlag(DragDropEffects.Link) ? DragDropEffects.Link : DragDropEffects.Copy;
@@ -733,9 +736,10 @@ public partial class MainWindow : Window
 
     void FilesLeave(object sender, DragEventArgs e)
     {
-        // Also raised when moving between children; only hide once the pointer is really outside.
-        var p = e.GetPosition(Root);
-        if (p.X <= 0 || p.Y <= 0 || p.X >= Root.ActualWidth || p.Y >= Root.ActualHeight) DropHint.Visibility = Visibility.Collapsed;
+        // Also raised when moving between children, but then the next element is entered right away. The pointer's
+        // position can't tell: after a quick move out it is still the last one inside.
+        filesOver = false;
+        Dispatcher.BeginInvoke(() => { if (!filesOver) DropHint.Visibility = Visibility.Collapsed; });
     }
 
     void FilesDropped(object sender, DragEventArgs e)
