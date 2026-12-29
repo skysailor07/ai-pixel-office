@@ -617,6 +617,7 @@ public partial class MainWindow : Window
     void InputPreviewCanPaste(object sender, CanExecuteRoutedEventArgs e)
     {
         if (e.Command != ApplicationCommands.Paste) return;
+        if (sender == SessionText && !SessionTakesPictures) return;
         try { if (Clipboard.ContainsImage() && !Clipboard.ContainsText() || Clipboard.ContainsFileDropList()) { e.CanExecute = true; e.Handled = true; } }
         catch (COMException) { }
     }
@@ -624,23 +625,29 @@ public partial class MainWindow : Window
     async void InputPreviewPaste(object sender, ExecutedRoutedEventArgs e)
     {
         if (e.Command != ApplicationCommands.Paste) return;
+        var toSession = sender == SessionText;
+        if (toSession && !SessionTakesPictures) return;
         try
         {
             if (Clipboard.ContainsFileDropList())
             {
                 e.Handled = true;
-                Attach(Clipboard.GetFileDropList().Cast<string>());
+                if (toSession) AttachToSession(shownSession!.Key, Clipboard.GetFileDropList().Cast<string>());
+                else Attach(Clipboard.GetFileDropList().Cast<string>());
             }
             else if (Clipboard.ContainsImage() && !Clipboard.ContainsText())
             {
                 e.Handled = true;
-                await AttachClipboardImageAsync();
+                await AttachClipboardImageAsync(toSession ? shownSession!.Key : null);
             }
         }
-        catch (COMException) { ShowBanner("剪貼簿正被其他程式使用，請再試一次。"); }
+        catch (COMException) { Complain("剪貼簿正被其他程式使用，請再試一次。"); }
+
+        void Complain(string text) { if (toSession) SessionSendError.Text = text; else ShowBanner(text); }
     }
 
-    async Task AttachClipboardImageAsync()
+    /// <summary>Saves the picture on the clipboard and attaches it to a conversation of another app, or to this room.</summary>
+    async Task AttachClipboardImageAsync(string? sessionKey)
     {
         var target = roomId;
         try
@@ -652,11 +659,14 @@ public partial class MainWindow : Window
             using var data = new MemoryStream();
             png.Save(data);
             var path = await client.SaveImageAsync(data.ToArray());
-            if (roomId == target) Attach([path]);
+            if (sessionKey != null) AttachToSession(sessionKey, [path]);
+            else if (roomId == target) Attach([path]);
         }
         catch (Exception e) when (e is COMException or HttpRequestException or TaskCanceledException or NotSupportedException)
         {
-            ShowBanner("圖片沒有貼上，請再試一次。圖片上限是 20 MB。");
+            const string problem = "圖片沒有貼上，請再試一次。圖片上限是 20 MB。";
+            if (sessionKey == null) ShowBanner(problem);
+            else if (shownSession?.Key == sessionKey) SessionSendError.Text = problem;
         }
     }
 
@@ -665,22 +675,30 @@ public partial class MainWindow : Window
         var item = (Attachment)((FrameworkElement)sender).DataContext;
         if (item.Load(3840) is not { } picture) { ShowBanner($"找不到「{item.Name}」，可能已經移動或刪除。"); return; }
         Viewer.DataContext = item;
+        ViewerReveal.Visibility = Visibility.Visible;
+        ShowViewer(picture, item.Name);
+    }
+
+    void ShowViewer(BitmapSource picture, string name)
+    {
         ViewerImage.Source = picture;
-        ViewerName.Text = item.Name;
+        ViewerName.Text = name;
         Viewer.Visibility = Visibility.Visible;
         ViewerClose.Focus();
     }
 
-    void CloseViewer() { Viewer.Visibility = Visibility.Collapsed; ViewerImage.Source = null; Input.Focus(); }
+    void CloseViewer() { Viewer.Visibility = Visibility.Collapsed; ViewerImage.Source = null; if (HubOpen) SessionClose.Focus(); else Input.Focus(); }
     void ViewerCloseClick(object sender, RoutedEventArgs e) => CloseViewer();
     void ViewerMouseDown(object sender, MouseButtonEventArgs e) { if (e.OriginalSource is not Image) CloseViewer(); }
     void ViewerKeyDown(object sender, KeyEventArgs e) { if (e.Key == Key.Escape) { CloseViewer(); e.Handled = true; } }
+
+    bool CanDrop => Overlay.Visibility != Visibility.Visible && Picker.Visibility != Visibility.Visible && (HubOpen ? SessionTakesPictures : roomId != null);
 
     // Preview events, because the text box would otherwise refuse dropped files.
     void FilesOver(object sender, DragEventArgs e)
     {
         if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
-        var allowed = roomId != null && Overlay.Visibility != Visibility.Visible && Picker.Visibility != Visibility.Visible && !HubOpen;
+        var allowed = CanDrop;
         e.Effects = !allowed ? DragDropEffects.None : e.AllowedEffects.HasFlag(DragDropEffects.Link) ? DragDropEffects.Link : DragDropEffects.Copy;
         DropHint.Visibility = allowed ? Visibility.Visible : Visibility.Collapsed;
         e.Handled = true;
@@ -698,9 +716,9 @@ public partial class MainWindow : Window
         DropHint.Visibility = Visibility.Collapsed;
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
         e.Handled = true;
-        if (roomId == null || Overlay.Visibility == Visibility.Visible || Picker.Visibility == Visibility.Visible || HubOpen) return;
+        if (!CanDrop) return;
         e.Effects = e.AllowedEffects.HasFlag(DragDropEffects.Link) ? DragDropEffects.Link : DragDropEffects.Copy;
-        Attach(paths);
+        if (HubOpen) AttachToSession(shownSession!.Key, paths); else Attach(paths);
         Activate();
     }
 

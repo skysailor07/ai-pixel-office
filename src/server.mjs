@@ -136,11 +136,30 @@ app.get('/api/sessions/:tool/:id/messages', (req, res) => {
   }
 });
 
+// Only pictures that are part of that conversation, named by their place in it and never by a path.
+app.get('/api/sessions/:tool/:id/images/:key', async (req, res) => {
+  try {
+    const { bytes, mimeType } = await sessionList.picture(req.params.tool, req.params.id, req.params.key);
+    res.set({ 'Content-Type': mimeType, 'X-Content-Type-Options': 'nosniff' }).send(bytes);
+  } catch {
+    res.status(404).json({ ok: false, error: '找不到這張圖片。' });
+  }
+});
+
 app.post('/api/sessions/:tool/:id/open', async (req, res) => {
   try {
     res.json({ ok: true, ...(await sessionList.open(req.params.tool, req.params.id)) });
   } catch (err) {
     res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/sessions/:tool/:id/send', async (req, res) => {
+  try {
+    const { text, requestId, images } = req.body || {};
+    res.json({ ok: true, ...(await sessionList.send(req.params.tool, req.params.id, { text, requestId, images })) });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message, unsure: Boolean(err.unsure) });
   }
 });
 

@@ -22,7 +22,7 @@
   <div id="hint" role="alert"></div>
   <nav id="crew" aria-label="點名"></nav>
   <div id="quoting" hidden><div><b></b><span></span></div><button type="button" aria-label="取消回覆"><canvas data-glyph="close" aria-hidden="true"></canvas></button></div>
-  <div id="pictures" hidden></div>
+  <div id="pictures" class="pictures" hidden></div>
   <form>
     <button id="attach" type="button" aria-label="加入圖片"><canvas data-glyph="picture" aria-hidden="true"></canvas></button>
     <input id="files" type="file" accept="image/*" multiple hidden>
@@ -82,6 +82,14 @@
   <div class="bar"><button class="close" aria-label="回到所有 Session"><canvas data-glyph="reply" aria-hidden="true"></canvas></button><div><strong></strong><span></span></div></div>
   <div id="talk" class="scroll" tabindex="-1"></div>
   <p class="error" role="alert"></p>
+  <p id="talk-note" role="status"></p>
+  <div id="talk-pictures" class="pictures" hidden></div>
+  <form id="talk-form" hidden>
+    <button id="talk-attach" type="button" aria-label="加入圖片" hidden><canvas data-glyph="picture" aria-hidden="true"></canvas></button>
+    <input id="talk-files" type="file" accept="image/*" multiple hidden>
+    <textarea aria-label="傳給這個對話的文字" placeholder="傳訊息給這個對話…" maxlength="4000" rows="1"></textarea>
+    <button id="talk-send" disabled aria-label="傳給這個對話"><canvas data-glyph="send" aria-hidden="true"></canvas></button>
+  </form>
   <button class="go">在電腦上開啟</button>
 </section>
 <section id="message-sheet" class="sheet" role="dialog" aria-modal="true" aria-label="訊息選項" hidden>

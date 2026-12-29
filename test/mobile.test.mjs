@@ -195,7 +195,7 @@ test('the phone can read and open AI conversations without seeing where they liv
   mock.post('/api/sessions/:tool/:id/open', (req, res) => {
     opened.push(req.params.tool + '/' + req.params.id);
     if (req.params.id === 'gone') return res.status(400).json({ok:false, error:'找不到這個對話'});
-    res.json({ok:true, opened:true});
+    res.json({ok:true, opened:true, note:'N', path:'C:\\private'});
   });
   const hosts = [], url = await listen(mobileApp({login:'owner', hosts, backend:await listen(mock)}));
   hosts.push(new URL(url).host);
@@ -216,9 +216,96 @@ test('the phone can read and open AI conversations without seeing where they liv
   assert.equal((await open('/sessions/claude/a-1/open', {origin:'http://other'})).status, 403);
   assert.equal((await open('/sessions/cmd/a-1/open')).status, 400);
   assert.deepEqual(opened, []);
-  assert.equal((await open('/sessions/claude/a-1/open')).status, 200);
+  assert.deepEqual(await (await open('/sessions/claude/a-1/open')).json(), {opened:true, note:'N'});
   const failed = await open('/sessions/codex/gone/open');
   assert.equal(failed.status, 409);
   assert.deepEqual(await failed.json(), {error:'找不到這個對話'});
   assert.deepEqual(opened, ['claude/a-1', 'codex/gone']);
+});
+
+test('the phone can send text to a conversation, under the same access rules', async t => {
+  const listen = async app => {
+    const server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => server.close());
+    return 'http://127.0.0.1:' + server.address().port;
+  };
+  const mock = express(), sent = [];
+  mock.use(express.json());
+  mock.get('/api/sessions', (_req, res) => res.json({ok:true, errors:[], sessions:[{tool:'codex', id:'a-1', title:'T', cwd:'C:\\p', send:{hint:'H'}}]}));
+  mock.post('/api/sessions/:tool/:id/send', (req, res) => {
+    sent.push([req.params.tool, req.params.id, req.body]);
+    if (req.params.id === 'lost') return res.status(500).send('C:\\private stack');
+    if (req.params.id === 'draft') return res.status(400).json({ok:false, error:'有草稿', unsure:false, stack:'C:\\private'});
+    res.json({ok:true, state:'sent', note:'已送出', path:'C:\\private'});
+  });
+  const hosts = [], url = await listen(mobileApp({login:'owner', hosts, backend:await listen(mock)}));
+  hosts.push(new URL(url).host);
+  const send = (id, body, more = {}) => fetch(url + `/sessions/codex/${id}/send`, {method:'POST', body:JSON.stringify(body),
+    headers:{'Tailscale-User-Login':'owner', origin:url, 'Content-Type':'application/json', 'X-Office':'mobile', ...more}});
+  const good = {text:'嗨', requestId:'request-1'};
+  for (const more of [{'Tailscale-User-Login':'other'}, {origin:'http://other'}, {'X-Office':''}, {'Content-Type':'text/plain'}])
+    assert.equal((await send('a-1', good, more)).status, 403);
+  for (const bad of [{...good, text:' '}, {...good, text:'x'.repeat(4001)}, {...good, text:['x']}, {...good, requestId:'../x'}, {text:'x'}])
+    assert.equal((await send('a-1', bad)).status, 400);
+  assert.equal((await fetch(url + '/sessions/cmd/a-1/send', {method:'POST', body:JSON.stringify(good),
+    headers:{'Tailscale-User-Login':'owner', origin:url, 'Content-Type':'application/json', 'X-Office':'mobile'}})).status, 400);
+  assert.deepEqual(sent, []);
+  assert.deepEqual(await (await send('a-1', {...good, extra:1})).json(), {state:'sent', note:'已送出'});
+  assert.deepEqual(sent, [['codex', 'a-1', good]]);
+  const failed = await send('draft', good);
+  assert.equal(failed.status, 409);
+  assert.deepEqual(await failed.json(), {error:'有草稿', unsure:false});
+  const lost = await send('lost', good);
+  assert.equal(lost.status, 503);
+  assert.ok(!(await lost.text()).includes('private'));
+  assert.deepEqual((await (await fetch(url + '/sessions', {headers:{'Tailscale-User-Login':'owner'}})).json()).sessions[0].send, {hint:'H'});
+});
+
+test('the phone sees and sends pictures of a conversation without handling paths', async t => {
+  const listen = async app => {
+    const server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => server.close());
+    return 'http://127.0.0.1:' + server.address().port;
+  };
+  const mock = express(), sent = [], asked = [];
+  mock.use(express.json());
+  mock.post('/api/images', (_req, res) => res.json({ok:true, path:'C:\\private\\' + (++count) + '.jpg'}));
+  let count = 0;
+  mock.get('/api/sessions/:tool/:id/messages', (_req, res) => res.json({ok:true, messages:[{role:'user', text:'', time:1, images:['m.0'], path:'C:\\private'}, {role:'assistant', text:'a', time:2}]}));
+  mock.get('/api/sessions/:tool/:id/images/:key', (req, res) => {
+    asked.push(req.params.key);
+    if (req.params.key === 'page.0') return res.type('html').send('<script>');
+    if (req.params.key === 'gone.0') return res.status(404).json({error:'C:\\private'});
+    res.type('image/png').send(Buffer.from('picture'));
+  });
+  mock.post('/api/sessions/:tool/:id/send', (req, res) => { sent.push(req.body); res.json({ok:true, state:'sent', note:'已送出'}); });
+  const hosts = [], url = await listen(mobileApp({login:'owner', hosts, backend:await listen(mock)}));
+  hosts.push(new URL(url).host);
+  const headers = {'Tailscale-User-Login':'owner'}, get = (route, more) => fetch(url + route, {headers:{...headers, ...more}});
+  const post = (route, body, type = 'application/json') => fetch(url + route, {method:'POST', body, headers:{...headers, origin:url, 'Content-Type':type, 'X-Office':'mobile'}});
+
+  assert.deepEqual((await (await get('/sessions/codex/a-1')).json()).messages, [{role:'user', text:'', time:1, images:['m.0']}, {role:'assistant', text:'a', time:2}]);
+  const image = await get('/sessions/codex/a-1/images/m.0');
+  assert.deepEqual([image.status, image.headers.get('content-type'), await image.text()], [200, 'image/png', 'picture']);
+  assert.equal((await get('/sessions/codex/a-1/images/m.0', {'Tailscale-User-Login':'other'})).status, 403);
+  for (const bad of ['m', 'm.0.png', '..%2f..%2fx.0', 'C:%5cx.0', 'm.0000']) assert.equal((await get('/sessions/codex/a-1/images/' + bad)).status, 400, bad);
+  assert.equal((await get('/sessions/cmd/a-1/images/m.0')).status, 400);
+  assert.deepEqual(asked, ['m.0']);
+  for (const key of ['page.0', 'gone.0']) {
+    const res = await get('/sessions/codex/a-1/images/' + key);
+    assert.equal(res.status, 404);
+    assert.ok(!/private|script/.test(await res.text()));
+  }
+
+  const upload = await (await post('/image', Buffer.from('x'), 'image/jpeg')).json();
+  assert.ok(!JSON.stringify(upload).includes('private'));
+  const send = body => post('/sessions/codex/a-1/send', JSON.stringify({text:'', requestId:'request-1', ...body}));
+  for (const images of ['x', [], [1], Array(7).fill(upload.id)]) assert.equal((await send({images})).status, 400);
+  assert.equal((await send({images:['C:\\private\\1.jpg']})).status, 410);
+  assert.deepEqual(sent, []);
+  // Asking again after a lost answer must reach the server with the same pictures.
+  for (let i = 0; i < 2; i++) assert.equal((await send({images:[upload.id]})).status, 200);
+  assert.deepEqual(sent, Array(2).fill({text:'', requestId:'request-1', images:['C:\\private\\1.jpg']}));
 });

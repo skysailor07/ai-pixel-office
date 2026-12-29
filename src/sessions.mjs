@@ -29,6 +29,19 @@ export function inviteText(room, agentId) {
 
 const claudeProgram = () => find('Claude Code', [npm('@anthropic-ai', 'claude-code', 'bin', 'claude.exe'), path.join(os.homedir(), '.local', 'bin', 'claude.exe')]);
 
+/** The Codex command, run through node so that no shell ever sees the arguments. */
+export const codexProgram = () => ({ command: process.execPath, args: [find('Codex', [npm('@openai', 'codex', 'bin', 'codex.js')])] });
+
+/** Antigravity's own command. Its conversations are kept apart from the ones in the Antigravity app. */
+const AGY = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'agy', 'bin', 'agy.exe');
+export const agyProgram = () => find('Antigravity 的指令工具 agy', [AGY]);
+
+/** Continues an earlier agy conversation in a terminal. */
+export const agyResumeJob = (id, title, cwd) => {
+  if (!fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('這個對話的資料夾已經不在了，無法繼續。');
+  return { title: `Antigravity - ${title}`, cwd, command: agyProgram(), args: ['--conversation', id] };
+};
+
 /** Continues an earlier terminal conversation. */
 export function claudeResumeJob(id, title, cwd) {
   if (!fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('這個對話的資料夾已經不在了，無法繼續。');
@@ -59,12 +72,43 @@ export function terminalJob(tool, room, url, dataDir) {
   return {
     title: `GPT - ${room.name}`,
     cwd: room.projectPath,
-    command: process.execPath,
+    command: codexProgram().command,
     // A JSON string or array of strings is also valid TOML.
-    args: [find('Codex', [npm('@openai', 'codex', 'bin', 'codex.js')]),
+    args: [...codexProgram().args,
       '-c', `${key}.command=${JSON.stringify(process.execPath)}`, '-c', `${key}.args=${JSON.stringify(args)}`,
       '-c', `${key}.tool_timeout_sec=135`, prompt],
   };
+}
+
+/** Starts Gemini in the background. Only the chat room's own tools are allowed beforehand, for this one session; the person's settings stay as they are. */
+export function geminiJob(room) {
+  const allow = CHAT_TOOLS.map((t) => `mcp(${SERVER}/${t})`);
+  return { command: agyProgram(), cwd: room.projectPath, args: ['--no-server', '--settings', JSON.stringify({ permissions: { allow } }), `--print=${inviteText(room, 'gemini')}`] };
+}
+
+/** Whether Antigravity knows the chat room's tools. The app and agy share this file. */
+function geminiConnected() {
+  try { return Boolean(JSON.parse(fs.readFileSync(path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json'), 'utf8').replace(/^\uFEFF/, '')).mcpServers[SERVER]); } catch { return false; }
+}
+
+/** Runs a job without a window, also after this server stops. Resolves with a function that tells whether it still runs; rejects when it ends at once. */
+export function openHidden(job, dataDir, patience = 4000) {
+  const dir = path.join(dataDir, 'launch'), log = path.join(dir, `${randomBytes(6).toString('hex')}.log`);
+  fs.mkdirSync(dir, { recursive: true });
+  const out = fs.openSync(log, 'w');
+  return new Promise((resolve, reject) => {
+    const child = spawn(job.command, job.args, { cwd: job.cwd, detached: true, windowsHide: true, stdio: ['ignore', out, out] });
+    fs.closeSync(out);
+    const running = () => child.exitCode === null && child.signalCode === null;
+    const timer = setTimeout(() => { child.unref(); resolve(running); }, patience);
+    child.once('error', (err) => { clearTimeout(timer); fs.rmSync(log, { force: true }); reject(err); });
+    child.once('exit', () => {
+      clearTimeout(timer);
+      let said = '';
+      try { said = fs.readFileSync(log, 'utf8').trim().slice(-500); fs.rmSync(log, { force: true }); } catch { /* the log is not needed */ }
+      reject(new Error(said || 'ended early'));
+    });
+  });
 }
 
 export function openTerminal(job, dataDir) {
@@ -82,49 +126,15 @@ export function openTerminal(job, dataDir) {
   return start('wt.exe', ['-w', 'PixelOffice', 'new-tab', ...run]).catch(() => start('conhost.exe', run));
 }
 
-/** Finds the Antigravity project that is exactly this folder, so the new chat works in the right place. */
-export function antigravityProject(folder, dir = path.join(os.homedir(), '.gemini', 'config', 'projects')) {
-  const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
-  for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
-    try {
-      const { id, projectResources } = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8').replace(/^\uFEFF/, ''));
-      const uris = (projectResources?.resources || []).flatMap((r) => [r.folderUri, ...Object.values(r).map((v) => v?.folderUri)]).filter(Boolean);
-      if (uris.length === 1 && same(fileURLToPath(decodeURIComponent(new URL(uris[0]).href).replace(/ /g, '%20')), folder)) return id;
-    } catch { /* not a local project */ }
-  }
-  return null;
-}
-
-const GEMINI_NOTES = {
-  'no-project': 'Antigravity 還沒有這個資料夾的專案，指令已填好，請選好專案再按送出。之後先在 Antigravity 建立專案就能全自動',
-  'has-draft': 'Antigravity 的輸入框裡有還沒送出的文字，為了不動到它，沒有填入指令',
-  'no-window': 'Antigravity 沒有開起來',
-  'not-confirmed': '已按下送出，但無法確認有沒有成功，請看一下 Antigravity',
-};
-
-export function sendToAntigravity(job, dataDir) {
-  const dir = path.join(dataDir, 'launch');
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `${randomBytes(6).toString('hex')}.json`);
-  fs.writeFileSync(file, JSON.stringify(job));
-  return new Promise((resolve, reject) => {
-    execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(HERE, 'antigravity.ps1'), '-Job', file],
-      { windowsHide: true, timeout: 90000, encoding: 'utf8' }, (err, stdout) => {
-        fs.rmSync(file, { force: true });
-        try { resolve(JSON.parse(stdout.trim().split('\n').at(-1))); } catch { reject(new Error(`無法操作 Antigravity：${err?.message.split('\n')[0] || '沒有回應'}`)); }
-      });
-  });
-}
-
 /** Uses opencode's own command, so its service password never passes through here. */
-function opencodeApi(method, route, body) {
+export function opencodeApi(method, route, body) {
   const exe = find('opencode', [npm('@opencode', 'cli', 'bin', 'opencode.exe'), local('ai.opencode.desktop', 'opencode-cli.exe')]);
   return new Promise((resolve, reject) => {
     execFile(exe, ['api', method, route, ...(body ? ['-d', JSON.stringify(body)] : [])],
       { windowsHide: true, timeout: 30000, maxBuffer: 32 * 1024 * 1024, cwd: os.homedir() }, (err, stdout) => {
         let data = {};
         try { data = stdout.trim() ? JSON.parse(stdout) : {}; } catch { /* reported below */ }
-        if (err) reject(new Error(`opencode：${data.message || err.message.split('\n')[0]}`));
+        if (err) reject(Object.assign(new Error(`opencode：${data.message || err.message.split('\n')[0]}`), { timedOut: err.killed }));
         else resolve(data);
       });
   });
@@ -135,7 +145,9 @@ function claudeFirstRun() {
   try { return !JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude.json'), 'utf8')).hasCompletedOnboarding; } catch { return true; }
 }
 
-export function createSessions({ office, url, dataDir, terminal = openTerminal, gemini = sendToAntigravity, api = opencodeApi, job = terminalJob, firstRun = claudeFirstRun }) {
+export function createSessions({ office, url, dataDir, terminal = openTerminal, api = opencodeApi, job = terminalJob, firstRun = claudeFirstRun,
+  hidden = openHidden, gemini = geminiJob, connected = geminiConnected }) {
+  const geminis = new Map(); // room id → whether the Gemini started there still runs
   const need = (ref) => {
     if (!ref) throw new Error('Room is required.');
     const room = office.getRoom(ref);
@@ -179,9 +191,15 @@ export function createSessions({ office, url, dataDir, terminal = openTerminal, 
       return { sessionId, note: '已在 opencode 開好 session 並送出加入指令' };
     }
     if (tool === 'gemini') {
-      const { sent, reason } = await gemini({ prompt: inviteText(room, 'gemini'), project: antigravityProject(room.projectPath) }, dataDir);
-      if (!sent) throw new Error(GEMINI_NOTES[reason] || '找不到 Antigravity 的輸入框，請改用「複製加入指令」');
-      return { note: '已在 Antigravity 開好對話並送出加入指令' };
+      // Nobody would see a second one in the background, and it would use up the plan's quota.
+      if (geminis.get(room.id)?.()) throw new Error('這間的 Gemini 已經在背景執行。要重開請先在聊天室說「@gemini 停」');
+      if (!connected()) throw new Error('Antigravity 還沒有設定 ai-pixel-office 的 MCP，請先照說明設定');
+      const start = gemini(room);
+      try { geminis.set(room.id, await hidden(start, dataDir)); } catch (err) {
+        console.error('agy:', err.message);
+        throw new Error('Gemini 沒有啟動成功。請在電腦的終端機執行 agy，確認已經登入');
+      }
+      return { note: '已在背景開好 session 並送出加入指令，不會開視窗。要停止請說「@gemini 停」' };
     }
     await terminal(job(tool, room, url, dataDir), dataDir);
     if (tool === 'claude' && firstRun()) return { note: '已在終端機開好 session。第一次使用終端機版，請先到那個視窗選主題，之後就會自動加入' };

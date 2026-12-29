@@ -103,12 +103,12 @@ textarea::placeholder{color:#7f88a6}
 
 #attach{flex:none;width:44px;height:46px;display:grid;place-items:center;background:var(--raised)}
 #attach canvas{width:24px;height:24px}
-#pictures{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 10px}
-#pictures div{position:relative;flex:none}
-#pictures img{display:block;height:72px;max-width:120px;object-fit:cover;background:#10121d}
-#pictures .loading img{opacity:.4}
-#pictures button{position:absolute;top:0;right:0;width:32px;height:32px;display:grid;place-items:center;background:#171a29e0}
-#pictures button canvas{width:14px;height:14px}
+.pictures{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 10px}
+.pictures div{position:relative;flex:none}
+.pictures img{display:block;height:72px;max-width:120px;object-fit:cover;background:#10121d}
+.pictures .loading img{opacity:.4}
+.pictures button,.sheet .pictures button{min-height:0;margin:0;padding:0;clip-path:none;position:absolute;top:0;right:0;width:32px;height:32px;display:grid;place-items:center;background:#171a29e0}
+.pictures button canvas{width:14px;height:14px}
 .photo{display:block;margin-top:7px;max-width:100%}
 .photo img{display:block;max-width:100%;max-height:300px;min-height:40px;background:#171a29}
 #viewer{position:fixed;inset:0;z-index:6;background:#0a0c14f2;display:grid;place-items:center;overflow:auto;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
@@ -159,8 +159,24 @@ h2{font:15px/1.4 var(--pixel);color:var(--accent);margin:0 4px 12px}
 .session.waiting em{color:var(--accent)}
 .sheet article>canvas{width:36px;height:36px}
 .none{color:var(--muted);text-align:center;margin:28px 12px}
+#talk-pictures{flex:none;padding:10px 2px 2px}
+.sheet .photo{display:block;width:auto;min-height:0;margin:7px 0 0;padding:0;background:none;clip-path:none}
+.used .photos{display:flex;flex-wrap:wrap;gap:7px;margin-top:6px}
+.sheet .used .photo{margin:0}
+.used .photo img{height:84px;min-height:0;max-width:150px;object-fit:cover}
+.sheet #talk-attach{flex:none;width:44px;min-height:46px;margin:0;padding:0;justify-content:center}
+#talk-attach canvas{width:22px;height:22px}
 .used{font-size:12px;line-height:1.5;color:var(--muted);margin:10px 0 0 46px;overflow-wrap:anywhere}
 .tall .go{flex:none}
+.sheet .go.quiet{min-height:42px;background:var(--raised)!important;color:var(--muted);font-size:14px}
+#talk-note{flex:none;margin:8px 4px 0;font-size:13px;line-height:1.5;color:var(--muted)}
+#talk-note:empty{display:none}
+#talk-note.good{color:var(--good)}#talk-note.busy{color:var(--busy)}
+#talk-form{flex:none;display:flex;gap:9px;align-items:flex-end;margin-top:8px}
+#talk-form textarea:read-only{opacity:.6}
+.sheet #talk-send{flex:none;width:48px;min-height:46px;margin:0;padding:0;justify-content:center;background:var(--accent)}
+.sheet #talk-send:disabled{background:var(--raised);opacity:.6}
+#talk-send canvas{width:22px;height:22px}
 .sheet .unfold{display:block;width:auto;min-height:36px;margin:0;padding:4px 0 0;background:none;clip-path:none}
 *{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 #folder-sheet{height:82vh;height:82dvh;max-height:none;display:flex;flex-direction:column;padding-bottom:0}

@@ -55,7 +55,7 @@ export function mobileApp({ login, hosts, backend = office, home = os.homedir() 
       method, redirect: 'error', signal: AbortSignal.timeout(wait),
       headers: { 'Content-Type': type }, body: Buffer.isBuffer(data) ? data : JSON.stringify(data)
     });
-    if (!result.ok) throw Object.assign(new Error(), { status: result.status, reason: (await result.json().catch(() => null))?.error });
+    if (!result.ok) throw Object.assign(new Error(), { status: result.status, ...(await result.json().then(({ error, unsure }) => ({ reason: error, unsure }), () => null)) });
     return result.json();
   }
   app.get('/chat/:room', async (req, res) => {
@@ -93,13 +93,15 @@ export function mobileApp({ login, hosts, backend = office, home = os.homedir() 
     if (uploads.size > 100) uploads.delete(uploads.keys().next().value);
     res.json({ id });
   });
-  app.get('/image/:message/:index', async (req, res) => {
-    if (![req.params.message, req.params.index].every(n => /^[0-9]{1,9}$/.test(n))) return res.sendStatus(400);
-    const found = await fetch(`${backend}/api/messages/${req.params.message}/images/${req.params.index}`,
-      { redirect: 'error', signal: AbortSignal.timeout(15000) });
+  async function picture(route, res) {
+    const found = await fetch(backend + route, { redirect: 'error', signal: AbortSignal.timeout(15000) });
     const type = found.headers.get('content-type');
     if (!found.ok || !/^image\/(png|jpeg|gif|webp)$/.test(type)) return res.sendStatus(404);
     res.set({ 'Content-Type': type, 'Cache-Control': 'private, max-age=86400' }).send(Buffer.from(await found.arrayBuffer()));
+  }
+  app.get('/image/:message/:index', async (req, res) => {
+    if (![req.params.message, req.params.index].every(n => /^[0-9]{1,9}$/.test(n))) return res.sendStatus(400);
+    await picture(`/api/messages/${req.params.message}/images/${req.params.index}`, res);
   });
   const sameName = (r, name) => [r.id, r.name].some(n => n.toLowerCase() === name.toLowerCase());
   app.post('/rooms/:room/name', async (req, res) => {
@@ -153,8 +155,8 @@ export function mobileApp({ login, hosts, backend = office, home = os.homedir() 
   app.get('/sessions', async (_req, res) => {
     const { sessions, errors } = await request('/api/sessions', undefined, undefined, 15000);
     res.json({
-      sessions: sessions.map(({ tool, id, title, cwd, status, where, updated }) =>
-        ({ tool, id, title, folder: path.win32.basename(cwd), status, where, updated })),
+      sessions: sessions.map(({ tool, id, title, cwd, status, where, updated, send }) =>
+        ({ tool, id, title, folder: path.win32.basename(cwd), status, where, updated, send })),
       errors: errors.map(e => e.split('：')[0])
     });
   });
@@ -163,21 +165,41 @@ export function mobileApp({ login, hosts, backend = office, home = os.homedir() 
     const route = sessionRoute(req.params);
     if (!route) return res.sendStatus(400);
     const all = (await request(route + '/messages', undefined, undefined, 15000)).messages;
-    const messages = all.slice(-80).map(({ role, text, time }) => ({ role, text, time }));
+    const messages = all.slice(-80).map(({ role, text, time, images }) => ({ role, text, time, ...(images?.length && { images }) }));
     // The page asks every few seconds, so only send a conversation again when it changed.
     const version = createHash('sha1').update(JSON.stringify(messages)).digest('hex');
     if (req.query.have === version) return res.sendStatus(204);
     res.json({ version, messages });
   });
+  app.get('/sessions/:tool/:id/images/:key', async (req, res) => {
+    const route = sessionRoute(req.params);
+    if (!route || !/^[A-Za-z0-9_-]{1,100}\.[0-9]{1,3}$/.test(req.params.key)) return res.sendStatus(400);
+    await picture(`${route}/images/${req.params.key}`, res);
+  });
   app.post('/sessions/:tool/:id/open', async (req, res) => {
     const route = sessionRoute(req.params);
     if (!route) return res.sendStatus(400);
     try {
-      await request(route + '/open', {}, undefined, 100000);
-      res.json({ opened: true });
+      const { note } = await request(route + '/open', {}, undefined, 100000);
+      res.json({ opened: true, note });
     } catch (error) {
       if (!error.reason) throw error;
       res.status(409).json({ error: error.reason });
+    }
+  });
+  app.post('/sessions/:tool/:id/send', async (req, res) => {
+    const route = sessionRoute(req.params), { text, requestId, images = [] } = req.body ?? {};
+    if (!route || typeof text !== 'string' || !Array.isArray(images) || images.length > 6 || !images.every(i => typeof i === 'string') ||
+        !text.trim() && !images.length || text.length > 4000 ||
+        typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(requestId)) return res.sendStatus(400);
+    // The names are kept after sending: a phone that lost the answer asks again with the same ones.
+    if (!images.every(i => uploads.has(i))) return res.sendStatus(410);
+    try {
+      const { state, note } = await request(route + '/send', { text, requestId, ...(images.length && { images: images.map(i => uploads.get(i)) }) }, undefined, 150000);
+      res.json({ state, note });
+    } catch (error) {
+      if (!error.reason) throw error;
+      res.status(409).json({ error: error.reason, unsure: Boolean(error.unsure) });
     }
   });
   app.use((_req, res) => res.sendStatus(404));

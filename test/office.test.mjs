@@ -12,7 +12,7 @@ import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 import WebSocket from 'ws';
 import {imagesIn, imageKind} from '../src/images.mjs';
 import {OfficeState} from '../src/office-state.mjs';
-import {antigravityProject, createSessions, terminalJob} from '../src/sessions.mjs';
+import {createSessions, terminalJob} from '../src/sessions.mjs';
 
 const src = fileURLToPath(new URL('../src/', import.meta.url));
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
@@ -79,7 +79,7 @@ test('sessions open in the project folder, one failure at a time', async t => {
   const office = new OfficeState(dir);
   t.after(() => clearTimeout(office.saveTimer));
   const room = office.createRoom({name:'房間', projectPath:project});
-  const calls = [], chats = [], jobs = [];
+  const calls = [], jobs = [];
   let connected = false;
   const api = async (method, route, body) => {
     calls.push([method, route, body]);
@@ -91,16 +91,26 @@ test('sessions open in the project folder, one failure at a time', async t => {
     if (route.includes('/message')) return {data:[{type:'assistant', content:[{type:'text', text:'done'}]}, {type:'user', text:'hi'}]};
     return {data:{}};
   };
+  let alive = true, broken = false, linked = true;
   const sessions = createSessions({office, url:'http://x', dataDir:dir, api, firstRun:() => false,
-    terminal:async job => { if (job.tool === 'gpt') throw Error('壞了'); jobs.push(job); },
-    gemini:async chat => { chats.push(chat); return {sent:true}; }, job:(tool, r) => ({tool, cwd:r.projectPath})});
+    terminal:async job => { if (job.tool === 'gpt') throw Error('壞了'); jobs.push(job); }, job:(tool, r) => ({tool, cwd:r.projectPath}),
+    gemini:r => ({tool:'gemini', cwd:r.projectPath}), connected:() => linked, hidden:async job => { if (broken) throw Error('C:\\private'); jobs.push(job); return () => alive; }});
   const results = await sessions.launch(room.id, ['claude', 'gpt', 'gemini', 'opencode']);
   assert.deepEqual(results.map(r => r.ok), [true, false, true, true]);
-  assert.deepEqual(jobs, [{tool:'claude', cwd:project}]);
-  assert.ok(chats[0].prompt.includes(room.id) && chats[0].project === null);
+  assert.deepEqual(jobs, [{tool:'claude', cwd:project}, {tool:'gemini', cwd:project}]);
+  // One Gemini per room at a time: nobody would see a second one in the background.
+  const again = async () => (await sessions.launch(room.id, ['gemini']))[0];
+  assert.match((await again()).note, /已經在背景/);
+  alive = false;
+  assert.equal((await again()).ok, true);
+  broken = true;
+  assert.doesNotMatch((await again()).note, /private/);
+  linked = false;
+  assert.match((await again()).note, /MCP/);
+  assert.equal(jobs.length, 3);
   assert.equal(calls.find(c => c[1] === '/api/session')[2].location.directory, project);
   assert.ok(calls.find(c => c[1] === '/api/session/ses_1/prompt')[2].text.includes(room.id));
-  assert.match(office.rooms.get(room.id).messages.at(-1).text, /GPT：需要你處理。壞了/);
+  assert.ok(office.rooms.get(room.id).messages.some(m => /GPT：需要你處理。壞了/.test(m.text)));
   assert.deepEqual(new OfficeState(dir).rooms.get(room.id).opencode, ['ses_1']);
 
   const oc = options => sessions.opencode('claude', {roomId:room.id, ...options});
@@ -129,19 +139,6 @@ test('rooms can be renamed and still found by their old name', t => {
   const reused = office.createRoom({name:'Old'});
   assert.equal(office.getRoom('old').id, reused.id);
   assert.equal(office.renameRoom('lobby', '客廳').name, '客廳');
-});
-
-test('Antigravity projects match by exact folder', t => {
-  const dir = temp(t);
-  const add = (id, uri) => fs.writeFileSync(path.join(dir, id + '.json'), '\uFEFF' + JSON.stringify({id, projectResources:{resources:[{gitFolder:{folderUri:uri}}]}}));
-  add('one', 'file:///c%3A/Users/x/my%20app');
-  add('two', 'file:///c%3A/Users/x/%E5%B0%88%E6%A1%88');
-  fs.writeFileSync(path.join(dir, 'plain.json'), JSON.stringify({id:'plain', projectResources:{resources:[{folderUri:'file:///c%3A/Users/x/no%20git'}]}}));
-  fs.writeFileSync(path.join(dir, 'bad.json'), '{');
-  assert.equal(antigravityProject('C:\\Users\\X\\my app', dir), 'one');
-  assert.equal(antigravityProject('C:\\Users\\x\\專案', dir), 'two');
-  assert.equal(antigravityProject('C:\\Users\\x\\no git', dir), 'plain');
-  assert.equal(antigravityProject('C:\\Users\\x\\my', dir), null);
 });
 
 test('terminal jobs pass the folder and prompt untouched', {skip:process.platform !== 'win32'}, t => {

@@ -36,13 +36,18 @@ public sealed partial record Attachment(string Path, bool IsFolder)
     public Visibility PictureVisibility => Picture == null ? Visibility.Collapsed : Visibility.Visible;
     public Visibility FileVisibility => Picture == null ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>Reads the whole file first, so the original is never kept locked. Only shrinks, never enlarges.</summary>
+    /// <summary>Reads the whole file first, so the original is never kept locked.</summary>
     public BitmapSource? Load(int maxWidth)
+    {
+        try { return new FileInfo(Path) is { Exists: true, Length: < 60_000_000 } ? Decode(File.ReadAllBytes(Path), maxWidth) : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>Turns the bytes of an image file into a picture, or null. Only shrinks, never enlarges.</summary>
+    public static BitmapSource? Decode(byte[] bytes, int maxWidth)
     {
         try
         {
-            if (new FileInfo(Path) is not { Exists: true, Length: < 60_000_000 }) return null;
-            var bytes = File.ReadAllBytes(Path);
             var size = BitmapDecoder.Create(new MemoryStream(bytes), BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
             var image = new BitmapImage();
             image.BeginInit();

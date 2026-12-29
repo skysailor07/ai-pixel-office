@@ -4,7 +4,7 @@
 
 也有手機版（網頁與 Android App），透過 Tailscale 私人連線使用，見 [手機聊天室](docs/mobile.md)。
 
-全部透過標準 **MCP (Model Context Protocol)** 串接，不擷取任何 OAuth Token、不修改官方執行環境，完全合規。
+全部透過標準 **MCP (Model Context Protocol)** 串接，不讀取或保存任何登入憑證，不修改各工具的程式。開 session、傳文字和傳圖片只用各工具官方文件寫的指令或 API，不用腳本操作它們的視窗；「所有 Session」的清單和內容是唯讀地讀取各工具存在這台電腦的紀錄，「開啟」用的是各 App 自己註冊的連結，這兩部分不是官方文件寫的介面，工具改版時可能失效。本專案和各家公司無關，使用時仍要自行遵守各家的條款和用量限制。
 
 ## 需求
 
@@ -41,17 +41,44 @@ dotnet publish native -c Release -o native/app
   | AI | 開在哪裡 | 要注意的事 |
   |---|---|---|
   | Claude、GPT | 終端機的新分頁 | 第一次使用、或第一次進某個資料夾時，要在終端機回答它的問題 |
-  | Gemini | Antigravity 的新對話 | 要先在 Antigravity 建立這個資料夾的專案；輸入框有草稿時不會動它 |
+  | Gemini | 背景執行 Antigravity 的官方指令 [`agy`](https://antigravity.google/docs/cli/headless/)，不開視窗 | 要先[安裝 agy](https://antigravity.google/docs/install/) 並登入，也要照下面設定 MCP。事先只放行聊天室的工具，其他照你在 Antigravity 的設定。等訊息時也會用方案的額度，不用時請說「@gemini 停」 |
   | opencode | opencode 的新 session | 可以在 opencode 桌面版看到並接手 |
 
-- **所有 Session**：按左上角的「所有 Session」，會列出這台電腦上 Antigravity、Claude、Codex、opencode 正在執行和最近 24 小時的對話。按一下看內容，按兩下或按「開啟」就會切到那個 App 的那個對話。只讀取各工具自己的紀錄，不會改動。
+- **所有 Session**：按左上角的「所有 Session」，會列出這台電腦上 Antigravity、Claude、Codex、opencode 正在執行和最近 24 小時的對話。按一下看內容，按兩下或按「開啟」就會切到那個 App 的那個對話。清單和內容只讀取各工具自己的紀錄，不會改動。對話裡的圖片（你傳的、AI 傳的、AI 用工具看的）會顯示縮圖，按一下放大；原檔已經刪掉或在網路上的圖片看不到。
 
   | 工具 | 怎麼開 | 要注意的事 |
   |---|---|---|
   | Claude、Codex、opencode | App 的連結 | 在終端機執行中的 Claude、Codex 會切到那個視窗；已結束的終端機版 Claude 會開新分頁繼續 |
-  | Antigravity | 腳本按側欄裡的對話 | 側欄要打開；封存的對話開不了 |
+  | Antigravity 桌面版 | 只打開 Antigravity | 請自己在裡面點那個對話，畫面會寫是哪一個 |
+  | Antigravity 終端機版（`agy`） | 在終端機開新分頁繼續 | 正在背景執行時不能開 |
 
   子代理、opencode 在背後開的 Claude、用指令跑的背景程序不會列出來。Codex 超過 15 分鐘沒有動靜會算閒置。程式在 `src/session-list.mjs`。
+- **傳文字和圖片給現有對話**：在「所有 Session」選一個對話，在內容下方輸入，按 Enter 送出、Shift+Enter 換行。文字最多 4000 字。圖片可以按 Ctrl+V 貼上、拖進視窗或按迴紋針選取，一次最多 6 張，每張 20 MB 以內，可以不加文字。失敗時文字和圖片都會留著並顯示原因。
+
+  | 工具 | 怎麼傳 | 對話正在執行時 | 要注意的事 |
+  |---|---|---|---|
+  | opencode | opencode 的[伺服器 API](https://opencode.ai/docs/server) | 排隊，做完才送 | opencode 要在執行 |
+  | Codex（對話沒開著） | 在背景執行 [`codex exec resume`](https://learn.chatgpt.com/docs/non-interactive-mode.md) | | 不會開視窗。沿用那個對話的權限，需要核准的動作會被擋下。Codex 只在 Git 專案的資料夾裡背景執行，其他資料夾會說明並請你按「開啟」。需要用 npm 安裝的 Codex 指令 |
+  | Codex（對話開著） | [`codex queue`](https://learn.chatgpt.com/docs/developer-commands.md?surface=cli) 佇列，由開著它的 Codex 自己寫入 | 排隊，做完才送 | |
+  | Antigravity 終端機版（`agy`） | 在背景執行 [`agy --conversation`](https://antigravity.google/docs/cli/headless/) | 不送，會說明 | 不會開視窗。會照你在 Antigravity 的設定改檔案和執行指令，沒有允許的動作會被擋下 |
+  | Antigravity 桌面版 | 不能傳，請按「開啟」，在 Antigravity 回覆 | | 沒有官方方式。`agy` 也讀不到桌面版的對話 |
+  | Claude 終端機版（已關閉） | 在背景執行 [`claude -p --resume`](https://code.claude.com/docs/en/headless.md) | 不送，會說明 | 不會開視窗。需要核准的動作會被擋下。開頭是 `/`、`!`、`#` 的文字不能傳。用的是[訂閱方案的額度](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan)，不會用 API 金鑰計費 |
+  | Claude 桌面版 | 不能傳，請按「開啟」 | | 沒有正式的方法；另外接續會有兩個程式同時寫同一份紀錄 |
+
+  | 工具 | 傳圖片 | 看圖片 |
+  |---|---|---|
+  | opencode | 可以，執行中會排隊 | 可以 |
+  | Codex | 對話沒開著時可以（`codex exec resume --image`，寫在指令自己的說明裡）。開著或執行中不行，因為 `codex queue` 只收文字 | 可以 |
+  | Claude 終端機版（已關閉） | 可以，圖片用 `@"檔案位置"` 附上 | 可以 |
+  | Claude 桌面版 | 不能 | 可以 |
+  | Antigravity 終端機版（`agy`） | 可以，圖片用 `@"檔案位置"` 附上 | 可以 |
+  | Antigravity 桌面版 | 不能 | 可以 |
+
+  傳出去的圖片會複製一份到 `data/images/`。讀圖片的網址只認得那個對話紀錄裡的圖片，不接受檔案路徑。
+
+  背景執行時，做完之前不能再傳或開啟同一個對話；重新啟動伺服器會中斷還沒做完的背景工作。
+
+  同一次傳送有固定編號，斷線後重按只會確認結果，不會重複送出（伺服器在 30 分鐘內記得；重新啟動後就不記得了）。顯示「不確定有沒有送出」時，請先看對話再決定要不要重傳。程式在 `src/session-send.mjs`。
 - **請 AI 操作 opencode**：在聊天室說「@claude 開一個 opencode session，叫它跑測試」。AI 只碰得到這間聊天室開的 session，opencode 要求核准時仍由你在 opencode 回答。
 - **複製加入指令**：在「邀請 AI」選單裡，可以自己貼到任何 AI 的對話。
 - **狀態**由伺服器判斷：「聆聽中」是正在等訊息，「忙碌中」是最近有活動但沒在等，其餘是「離線」。AI 被點名叫醒後到回覆前會顯示「輸入中」。

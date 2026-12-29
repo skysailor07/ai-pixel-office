@@ -135,25 +135,27 @@ function article(m, previous, byId) {
 // Kept between redraws, so pictures do not flash or load again whenever a message arrives.
 const photos = new Map();
 function photo(id, file) {
-  const key = id + '/' + file.picture;
+  return tile('/image/' + id + '/' + file.picture, file.name, () => { if (stuck) toBottom(); });
+}
+function tile(key, name, loaded) {
   if (photos.has(key)) return photos.get(key);
   const button = element('button', 'photo'), image = element('img');
-  button.setAttribute('aria-label', '放大圖片 ' + file.name);
-  image.alt = file.name;
-  image.onload = () => { if (stuck) toBottom(); };
+  button.setAttribute('aria-label', '放大圖片 ' + name);
+  image.alt = name;
+  image.onload = loaded;
   image.onerror = () => {
     const row = element('div', 'item');
-    row.append(icon('file'), element('span', '', file.name + '（無法顯示）'));
+    row.append(icon('file'), element('span', '', name + '（無法顯示）'));
     button.replaceWith(row);
+    loaded();
     photos.delete(key);
   };
-  image.src = '/image/' + key;
+  image.src = key;
   button.append(image);
   button.onclick = () => {
-    if (sheet) return;
     $('#viewer img').src = image.src;
-    $('#viewer img').alt = file.name;
-    openSheet($('#viewer'));
+    $('#viewer img').alt = name;
+    if (sheet === talkSheet) enlarge(); else if (!sheet) openSheet($('#viewer'));
   };
   photos.set(key, button);
   if (photos.size > 200) photos.delete(photos.keys().next().value);
@@ -323,8 +325,17 @@ function swapSheet(node) {
   sheet = node;
   node.hidden = false;
 }
+// A picture from a conversation lies on top of it, with its own history entry, and closing it leads back there.
+let enlarged = false;
+function enlarge() {
+  enlarged = true;
+  $('#viewer').hidden = false;
+  history.pushState({sheet:true}, '');
+  $('#viewer button').focus({preventScroll:true});
+}
 function closeSheet() {
   if (!sheet) return false;
+  if (enlarged) { history.back(); return true; }
   // A conversation goes back to the list it was opened from.
   if (sheet === talkSheet) { history.back(); return true; }
   hideSheet();
@@ -333,7 +344,11 @@ function closeSheet() {
 }
 window.officeBack = closeSheet;
 window.officeToast = text => toast(text);
-window.addEventListener('popstate', () => sheet === talkSheet ? leaveTalk() : hideSheet());
+window.addEventListener('popstate', () => {
+  if (enlarged) { enlarged = false; $('#viewer').hidden = true; }
+  else if (sheet === talkSheet) leaveTalk();
+  else hideSheet();
+});
 window.addEventListener('keydown', event => { if (event.key === 'Escape') closeSheet(); });
 $('#shade').onclick = closeSheet;
 $('#viewer').onclick = event => { if (event.target.tagName !== 'IMG') closeSheet(); };
@@ -384,10 +399,11 @@ function showMake() {
   makeRoom.disabled = !place?.in || !place.room && !newName.value.trim();
   makeRoom.textContent = !place?.in ? '先點選一個資料夾' : place.room ? '前往這個資料夾的聊天室' : '用這個資料夾開聊天室';
 }
-const chosen = new Set(store.get('office-tools', ['claude', 'gpt', 'gemini']));
+const starters = ['claude', 'gpt', 'gemini', 'opencode'];
+const chosen = new Set(store.get('office-tools', ['claude', 'gpt', 'gemini']).filter(id => starters.includes(id)));
 /** Fills a box with one on/off button per AI, kept in the given set. */
 function toolButtons(box, set, onchange) {
-  box.replaceChildren(...['claude', 'gpt', 'gemini', 'opencode'].map(id => {
+  box.replaceChildren(...starters.map(id => {
     const button = element('button', '', face(id).name);
     button.type = 'button';
     button.setAttribute('aria-pressed', set.has(id));
@@ -624,7 +640,86 @@ $('#sessions').onclick = () => {
 };
 sessionSheet.querySelector('.close').onclick = talkSheet.querySelector('.close').onclick = closeSheet;
 
+/* Text for the conversation on screen. Each one keeps its own unsent words: {text, id}. */
+const talkForm = $('#talk-form'), talkText = talkForm.querySelector('textarea'), talkSend = $('#talk-send'), talkNote = $('#talk-note');
+const talkAttach = $('#talk-attach');
+const talkDrafts = store.get('office-talk-drafts', {}), talkSending = new Set(), talkTold = new Map();
+const talkKey = s => s.tool + ':' + s.id;
+// The page is plain http inside Tailscale, where crypto.randomUUID does not exist.
+const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+function keepDraft(key, draft) {
+  if (draft?.text || draft?.id) talkDrafts[key] = draft; else delete talkDrafts[key];
+  store.set('office-talk-drafts', talkDrafts);
+}
+function updateTalk() {
+  if (!talking) return;
+  const key = talkKey(talking), rule = talking.send, busy = talkSending.has(key), told = talkTold.get(key);
+  // An older office server has no rule, and then there is nothing to send with. Never hide words being written.
+  const photosHere = picturesOf(key);
+  talkForm.hidden = !rule || Boolean(rule.blocked) && !busy && !talkText.value && !photosHere.length && document.activeElement !== talkText;
+  // An older office server does not know about pictures.
+  talkAttach.hidden = !rule?.images;
+  talkAttach.disabled = busy;
+  talkNote.textContent = busy ? '傳送中…' : told || rule?.blocked || rule?.hint || '';
+  talkNote.className = busy ? 'busy' : told ? 'good' : '';
+  talkText.readOnly = busy;
+  talkSend.disabled = busy || Boolean(rule?.blocked) || photosHere.some(p => !p.id) || !talkText.value.trim() && !photosHere.length;
+  draw(talkSend.firstElementChild, 'send', {tint:talkSend.disabled ? '#a5adc6' : '#1b1b2a'});
+  openTalk.classList.toggle('quiet', !talkForm.hidden);
+  talkText.style.height = 'auto';
+  talkText.style.height = talkText.scrollHeight + 4 + 'px';
+}
+talkText.oninput = () => {
+  const key = talkKey(talking);
+  keepDraft(key, {text:talkText.value}); // changed words are a new message, so they get a new number
+  talkTold.delete(key);
+  updateTalk();
+};
+talkText.onblur = updateTalk;
+talkForm.onsubmit = async event => {
+  event.preventDefault();
+  if (talkSend.disabled) return;
+  const target = talking, key = talkKey(target), text = talkText.value, photosSent = picturesOf(key);
+  // The same number again means the same message, so asking twice after a lost connection cannot send it twice.
+  const id = talkDrafts[key]?.id || newId();
+  keepDraft(key, {text, id});
+  talkSending.add(key);
+  talkTold.delete(key);
+  talkError.textContent = talkError.dataset.reading = '';
+  renderPictures();
+  let problem = '', done = null;
+  try {
+    const res = await fetch(`/sessions/${target.tool}/${target.id}/send`, {
+      method:'POST', headers:{'Content-Type':'application/json', 'X-Office':'mobile'},
+      body:JSON.stringify({text, requestId:id, ...(photosSent.length && {images:photosSent.map(p => p.id)})}), signal:AbortSignal.timeout(155000)
+    });
+    if (res.ok) done = await res.json();
+    else if (res.status === 409) {
+      const answer = await res.json();
+      problem = answer.error + (answer.unsure ? '請先看對話裡有沒有這則，再決定要不要重傳。' : '');
+      keepDraft(key, {text});
+    } else if (res.status === 410) {
+      // The computer restarted and no longer knows the pictures; this page still has them.
+      keepDraft(key, {text, id});
+      const back = await Promise.all(photosSent.map(p => upload(p, true)));
+      problem = back.every(Boolean) ? '還沒送出：電腦端重新啟動過，圖片已經重新上傳，請再按一次送出。' : '還沒送出：圖片沒有上傳成功，請再按一次送出。';
+    } else if (res.status === 400) problem = '這則訊息不能傳送。';
+    else throw Error();
+  } catch { problem ||= '連線中斷，不確定有沒有送出。文字和圖片還在，再按一次會先確認結果，不會重複送出。'; }
+  talkSending.delete(key);
+  if (done) { keepDraft(key); drop(photosSent); talkTold.set(key, done.note); }
+  renderPictures();
+  const here = talking && talkKey(talking) === key;
+  if (here) {
+    if (done) { talkText.value = ''; talkStuck = true; }
+    talkError.textContent = problem;
+    updateTalk();
+    if (done) loadTalk();
+  } else toast(problem ? '沒有確認送出：' + target.title : '已傳給：' + target.title);
+};
+
 function talkHeader() {
+  updateTalk();
   talkSheet.querySelector('.bar strong').textContent = talking.title;
   talkSheet.querySelector('.bar span').textContent = [appName(talking), talking.folder, statusOf(talking)].filter(Boolean).join(' · ');
 }
@@ -634,9 +729,11 @@ function showTalk(s) {
   talkStuck = true;
   talkError.textContent = '';
   openTalk.disabled = false;
-  talkHeader();
+  talkText.value = talkDrafts[talkKey(s)]?.text || '';
   talk.replaceChildren(element('p', 'none', '讀取中…'));
   swapSheet(talkSheet);
+  renderPictures();
+  talkHeader(); // after it is visible, so the box can measure its text
   // Its own history entry, so going back lands on the list.
   history.pushState({sheet:true}, '');
   loadTalk();
@@ -680,14 +777,18 @@ function renderTalk(messages, s) {
     }
     const id = [s.id, m.role, m.time || i].join(':');
     let node;
-    if (m.role === 'tool') node = element('div', 'used', '使用工具：' + m.text);
-    else {
+    const shots = (m.images || []).map((key, n) => tile(`/sessions/${s.tool}/${s.id}/images/${key}`, '圖片 ' + (n + 1), () => { if (talkStuck) talk.scrollTop = talk.scrollHeight; }));
+    if (m.role === 'tool') {
+      node = element('div', 'used', m.text ? '使用工具：' + m.text : '工具的圖片');
+      if (shots.length) { const row = element('div', 'photos'); row.append(...shots); node.append(row); }
+    } else {
       const mine = m.role === 'user', body = element('div', 'body'), by = element('div', 'by', mine ? '' : apps[s.tool][0]);
       const bubble = element('div', 'bubble');
       node = element('article', mine ? 'you' : '');
       node.style.setProperty('--who', who.color);
       if (m.time) by.append(element('time', '', hour.format(m.time)));
-      bubble.append(...words(m.text, id));
+      if (m.text) bubble.append(...words(m.text, id));
+      bubble.append(...shots);
       body.append(by, bubble);
       node.append(icon('avatar', who), body);
     }
@@ -700,23 +801,26 @@ function renderTalk(messages, s) {
   if (talkStuck) talk.scrollTop = talk.scrollHeight;
   else if (same) talk.scrollTop += same.getBoundingClientRect().top - offset;
 }
+// The keyboard or a longer draft takes room away; keep the newest words in view.
+new ResizeObserver(() => { if (talkStuck) talk.scrollTop = talk.scrollHeight; }).observe(talk);
 talk.addEventListener('scroll', () => { talkStuck = talk.scrollHeight - talk.scrollTop - talk.clientHeight < 70; }, {passive:true});
 openTalk.onclick = async () => {
   const target = talking;
   openTalk.disabled = true;
   openTalk.textContent = '開啟中…';
   talkError.textContent = talkError.dataset.reading = '';
-  let problem = '';
+  let problem = '', note = '';
   try {
     const res = await fetch(`/sessions/${target.tool}/${target.id}/open`, {
       method:'POST', headers:{'Content-Type':'application/json', 'X-Office':'mobile'}, body:'{}', signal:AbortSignal.timeout(105000)
     });
     if (res.status === 409) problem = (await res.json()).error;
     else if (!res.ok) throw Error();
+    else note = (await res.json()).note;
   } catch { problem ||= '無法確認有沒有開成，請看一下電腦。'; }
   openTalk.disabled = false;
   openTalk.textContent = '在電腦上開啟';
-  if (!problem) toast('已在電腦上開啟');
+  if (!problem) toast(note || '已在電腦上開啟');
   else if (talking?.id === target.id) talkError.textContent = problem;
   else toast(problem);
 };
@@ -724,22 +828,50 @@ openTalk.onclick = async () => {
 /* ---------- composer ---------- */
 
 // Pictures waiting to be sent: {room, url, id}. The id arrives when the upload is done.
+// For a conversation of another app, room is its key such as "codex:123"; a room id never has a colon.
 let pictures = [];
-const here = () => pictures.filter(p => p.room === room);
+const picturesOf = place => pictures.filter(p => p.room === place);
+const here = () => picturesOf(room);
 function renderPictures() {
-  $('#pictures').hidden = !here().length;
-  $('#pictures').replaceChildren(...here().map(p => {
+  showPictures($('#pictures'), here());
+  if (talking) { showPictures($('#talk-pictures'), picturesOf(talkKey(talking)), talkSending.has(talkKey(talking))); updateTalk(); }
+  update();
+}
+function showPictures(node, list, locked) {
+  node.hidden = !list.length;
+  node.replaceChildren(...list.map(p => {
     const box = element('div', p.id ? '' : 'loading'), image = element('img'), remove = element('button');
     image.src = p.url;
     image.alt = '要傳送的圖片';
     remove.type = 'button';
     remove.setAttribute('aria-label', '移除圖片');
     remove.append(icon('close'));
-    remove.onclick = () => drop([p]);
-    box.append(image, remove);
+    remove.onclick = () => { drop([p]); changedPictures(p.room); };
+    box.append(image);
+    if (!locked) box.append(remove);
     return box;
   }));
-  update();
+}
+// Other pictures make another message, so it gets a new number.
+function changedPictures(place) {
+  if (!place.includes(':')) return;
+  keepDraft(place, {text:talkDrafts[place]?.text || ''});
+  talkTold.delete(place);
+  updateTalk();
+}
+// `keep` is for a picture that was already here: when it fails, the next attempt to send uploads it again.
+async function upload(p, keep) {
+  try {
+    const res = await fetch('/image', {method:'POST', headers:{'Content-Type':'image/jpeg', 'X-Office':'mobile'}, body:p.file, signal:AbortSignal.timeout(60000)});
+    if (!res.ok) throw Error();
+    p.id = (await res.json()).id;
+    renderPictures();
+    return true;
+  } catch {
+    if (keep) { p.id = 'again'; return false; }
+    drop([p]);
+    toast('圖片沒有加入，請再試一次');
+  }
 }
 function drop(gone) {
   for (const p of gone) URL.revokeObjectURL(p.url);
@@ -763,27 +895,27 @@ async function shrink(file) {
     return await new Promise((done, fail) => canvas.toBlob(b => b ? done(b) : fail(Error()), 'image/jpeg', .9));
   } finally { URL.revokeObjectURL(url); }
 }
-async function addPictures(files) {
+async function addPictures(files, place = room) {
   const list = [...files].filter(f => f.type.startsWith('image/'));
-  const space = 6 - here().length;
+  const space = 6 - picturesOf(place).length;
   if (list.length > space) toast('一次最多 6 張圖片');
   for (const file of list.slice(0, space)) {
-    const p = {room, url:''};
-    try {
-      const small = await shrink(file);
-      p.url = URL.createObjectURL(small);
-      pictures.push(p);
-      renderPictures();
-      const res = await fetch('/image', {method:'POST', headers:{'Content-Type':'image/jpeg', 'X-Office':'mobile'}, body:small, signal:AbortSignal.timeout(60000)});
-      if (!res.ok) throw Error();
-      p.id = (await res.json()).id;
-      renderPictures();
-    } catch {
-      drop([p]);
-      toast('圖片沒有加入，請再試一次');
-    }
+    const p = {room:place, url:'', id:''};
+    try { p.file = await shrink(file); } catch { toast('圖片沒有加入，請再試一次'); continue; }
+    p.url = URL.createObjectURL(p.file);
+    pictures.push(p);
+    changedPictures(place);
+    renderPictures();
+    await upload(p);
   }
 }
+talkAttach.onclick = () => $('#talk-files').click();
+$('#talk-files').onchange = event => { if (talking) addPictures(event.target.files, talkKey(talking)); event.target.value = ''; };
+talkText.onpaste = event => {
+  if (!event.clipboardData.files.length || !talking.send?.images || talkText.readOnly) return;
+  event.preventDefault();
+  addPictures(event.clipboardData.files, talkKey(talking));
+};
 $('#attach').onclick = () => $('#files').click();
 $('#files').onchange = event => { addPictures(event.target.files); event.target.value = ''; };
 input.onpaste = event => {

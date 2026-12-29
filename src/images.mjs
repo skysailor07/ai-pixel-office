@@ -25,6 +25,13 @@ export function imagesIn(text) {
     .filter(Boolean);
 }
 
+/** Checks bytes that came out of an AI tool's own records. */
+export function asImage(bytes) {
+  const kind = bytes.length <= MAX_IMAGE_BYTES && imageKind(bytes);
+  if (!kind) throw new Error('Not a PNG, JPEG, GIF or WebP image of at most 20 MB.');
+  return { bytes, mimeType: TYPES[kind] };
+}
+
 export async function readImage(file) {
   const { size } = await fs.stat(file);
   if (size > MAX_IMAGE_BYTES) throw new Error('Image is larger than 20 MB.');

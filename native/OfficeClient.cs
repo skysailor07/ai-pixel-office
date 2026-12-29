@@ -85,6 +85,16 @@ public sealed class SessionInfo
     public string Status { get; set; } = "idle";
     public string Where { get; set; } = "app";
     public double Updated { get; set; }
+    public SendRule? Send { get; set; }
+}
+
+/// <summary>Whether a conversation takes text right now. An older server sends none at all.</summary>
+public sealed class SendRule
+{
+    public string? Blocked { get; set; }
+    public string? Hint { get; set; }
+    /// <summary>Whether it takes pictures too.</summary>
+    public bool Images { get; set; }
 }
 
 public sealed class SessionMessage
@@ -92,6 +102,8 @@ public sealed class SessionMessage
     public string Role { get; set; } = "";
     public string Text { get; set; } = "";
     public double Time { get; set; }
+    /// <summary>Names of the pictures in this message, for <see cref="OfficeClient.GetSessionImageAsync"/>.</summary>
+    public List<string> Images { get; set; } = [];
 }
 
 public sealed class SessionListing
@@ -243,14 +255,35 @@ public sealed class OfficeClient
     public async Task<List<SessionMessage>> GetSessionMessagesAsync(string tool, string id) =>
         (await http.GetFromJsonAsync<JsonElement>(SessionUri(tool, id, "messages"), Json)).GetProperty("messages").Deserialize<List<SessionMessage>>(Json)!;
 
-    /// <summary>Shows a conversation in its own app. Returns what went wrong, or null.</summary>
-    public async Task<string?> OpenSessionAsync(string tool, string id)
+    public async Task<byte[]> GetSessionImageAsync(string tool, string id, string key)
+    {
+        using var patient = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(30) };
+        return await patient.GetByteArrayAsync(SessionUri(tool, id, "images/" + Uri.EscapeDataString(key)));
+    }
+
+    /// <summary>Shows a conversation in its own app. Returns what to do next, or what went wrong.</summary>
+    public async Task<(bool Ok, string Text)> OpenSessionAsync(string tool, string id)
     {
         using var patient = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(100) };
         using var response = await patient.PostAsync(SessionUri(tool, id, "open"), null);
-        if (response.IsSuccessStatusCode) return null;
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(Json);
-        return body.TryGetProperty("error", out var error) ? error.GetString() : "沒有開成，請再試一次。";
+        string Read(string name) => body.TryGetProperty(name, out var value) ? value.GetString() ?? "" : "";
+        if (response.IsSuccessStatusCode) return (true, Read("note"));
+        return (false, Read("error") is { Length: > 0 } error ? error : "沒有開成，請再試一次。");
+    }
+
+    /// <summary>How sending went. <c>Unsure</c> means the text may have arrived anyway.</summary>
+    public sealed record SendResult(bool Ok, string Text, bool Unsure);
+
+    /// <summary>Sends text and pictures to a conversation. The same request id is never sent twice.</summary>
+    public async Task<SendResult> SendToSessionAsync(string tool, string id, string text, IReadOnlyList<string> images, string requestId)
+    {
+        using var patient = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(150) };
+        using var response = await patient.PostAsJsonAsync(SessionUri(tool, id, "send"), new { text, images, requestId }, Json);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Json);
+        return response.IsSuccessStatusCode
+            ? new(true, body.GetProperty("note").GetString() ?? "", false)
+            : new(false, body.GetProperty("error").GetString() ?? "", body.TryGetProperty("unsure", out var unsure) && unsure.GetBoolean());
     }
 
     /// <summary>Stores a pasted picture with the office's data and returns its path.</summary>

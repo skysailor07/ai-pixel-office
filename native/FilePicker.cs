@@ -114,7 +114,7 @@ public partial class MainWindow
         Picker.Visibility = Visibility.Collapsed;
         PickerList.ItemsSource = null;
         PickerImage.Source = null;
-        if (Overlay.Visibility == Visibility.Visible) RoomName.Focus(); else Input.Focus();
+        if (Overlay.Visibility == Visibility.Visible) RoomName.Focus(); else if (HubOpen) SessionText.Focus(); else Input.Focus();
     }
 
     void PickerOkClick(object sender, RoutedEventArgs e)

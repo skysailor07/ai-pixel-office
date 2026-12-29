@@ -597,7 +597,36 @@
                   <TextBlock x:Name="SessionDetails" FontSize="12" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
               </DockPanel>
+              <TextBlock x:Name="SessionOpenNote" DockPanel.Dock="Top" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,10" Style="{StaticResource HideEmpty}"/>
               <TextBlock x:Name="SessionOpenError" DockPanel.Dock="Top" Foreground="#ff8f8f" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,10" Style="{StaticResource HideEmpty}"/>
+              <DockPanel x:Name="SessionComposer" DockPanel.Dock="Bottom" Margin="0,8,0,0" Visibility="Collapsed">
+                <Button x:Name="SessionSend" DockPanel.Dock="Right" Style="{StaticResource Primary}" Margin="8,0,0,0" Padding="13,5" Click="SessionSendClick" ToolTip="傳給這個對話（Enter）" AutomationProperties.Name="傳給這個對話">
+                  <p:PixelIcon Glyph="send" Width="20" Height="20" Tint="#1b1b2a"/>
+                </Button>
+                <Button x:Name="SessionAttach" DockPanel.Dock="Left" Margin="0,0,8,0" Padding="8,5" Click="SessionAttachClick" ToolTip="加入圖片，也可以直接拖進視窗，或按 Ctrl+V 貼上截圖" AutomationProperties.Name="加入圖片">
+                  <p:PixelIcon Glyph="clip" Width="20" Height="20" Tint="{StaticResource Muted}"/>
+                </Button>
+                <TextBox x:Name="SessionText" AutomationProperties.Name="傳給這個對話的文字" CommandManager.PreviewCanExecute="InputPreviewCanPaste" CommandManager.PreviewExecuted="InputPreviewPaste" MinHeight="42" MaxHeight="150" MaxLength="4000" AcceptsReturn="True" TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto" PreviewKeyDown="SessionTextKeyDown" TextChanged="SessionTextChanged"/>
+              </DockPanel>
+              <ItemsControl x:Name="SessionPictures" DockPanel.Dock="Bottom" Focusable="False" Margin="0,8,0,0">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <p:PixelFrame Background="{StaticResource Raised}" BorderBrush="{StaticResource Line}" Padding="6,2,2,3" Margin="0,0,6,0" ToolTip="{Binding Path}">
+                      <StackPanel Orientation="Horizontal">
+                        <Image Source="{Binding Picture}" Visibility="{Binding PictureVisibility}" MaxWidth="76" Height="46" Margin="0,2,4,2"/>
+                        <TextBlock Text="{Binding Name}" Visibility="{Binding FileVisibility}" FontSize="12.5" MaxWidth="160" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                        <Button Style="{StaticResource Quiet}" Padding="3" VerticalAlignment="Top" Click="SessionRemovePictureClick" ToolTip="移除" AutomationProperties.Name="{Binding Name, StringFormat=移除 {0}}">
+                          <p:PixelIcon Glyph="close" Width="13" Height="13"/>
+                        </Button>
+                      </StackPanel>
+                    </p:PixelFrame>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock x:Name="SessionNote" DockPanel.Dock="Bottom" FontSize="12.5" TextWrapping="Wrap" Margin="2,8,0,0" Foreground="{StaticResource Muted}" Style="{StaticResource HideEmpty}"/>
+              <TextBlock x:Name="SessionSendError" DockPanel.Dock="Bottom" Foreground="#ff8f8f" FontSize="13" TextWrapping="Wrap" Margin="2,8,0,0" Style="{StaticResource HideEmpty}"/>
               <p:PixelFrame Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" Padding="5">
                 <Grid>
                   <ScrollViewer x:Name="SessionScroll" VerticalScrollBarVisibility="Visible" ScrollChanged="SessionScrolled">
@@ -605,7 +634,22 @@
                       <ItemsControl.ItemTemplate>
                         <DataTemplate>
                           <StackPanel Margin="0,0,0,12">
-                            <TextBlock Text="{Binding Text}" Visibility="{Binding ToolVisibility}" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                            <StackPanel Visibility="{Binding ToolVisibility}">
+                              <TextBlock Text="{Binding Text}" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                              <ItemsControl ItemsSource="{Binding Pictures}" Focusable="False">
+                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate>
+                                    <Grid Margin="0,6,6,1">
+                                      <TextBlock Text="{Binding Note}" Visibility="{Binding NoteVisibility}" FontSize="12" Foreground="{StaticResource Muted}"/>
+                                      <Button Click="SessionPictureClick" Visibility="{Binding PictureVisibility}" ToolTip="按一下放大" AutomationProperties.Name="{Binding Name, StringFormat=放大{0}}" Padding="4" Background="{StaticResource Panel}">
+                                        <Image Source="{Binding Picture}" MaxWidth="150" MaxHeight="90" Stretch="Uniform" StretchDirection="DownOnly" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                      </Button>
+                                    </Grid>
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                            </StackPanel>
                             <StackPanel Visibility="{Binding BubbleVisibility}">
                               <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                                 <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Bold"/>
@@ -618,7 +662,22 @@
                                     <Style.Triggers><DataTrigger Binding="{Binding IsMine}" Value="True"><Setter Property="Background" Value="{StaticResource Mine}"/></DataTrigger></Style.Triggers>
                                   </Style>
                                 </p:PixelFrame.Style>
-                                <TextBlock p:RichText.Source="{Binding Text}" TextWrapping="Wrap" LineHeight="22" FontSize="14"/>
+                                <StackPanel>
+                                  <TextBlock p:RichText.Source="{Binding Text}" TextWrapping="Wrap" LineHeight="22" FontSize="14" Visibility="{Binding TextVisibility}"/>
+                                  <ItemsControl ItemsSource="{Binding Pictures}" Focusable="False">
+                                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                      <DataTemplate>
+                                        <Grid Margin="0,6,6,1">
+                                          <TextBlock Text="{Binding Note}" Visibility="{Binding NoteVisibility}" FontSize="12" Foreground="{StaticResource Muted}"/>
+                                          <Button Click="SessionPictureClick" Visibility="{Binding PictureVisibility}" ToolTip="按一下放大" AutomationProperties.Name="{Binding Name, StringFormat=放大{0}}" Padding="4" Background="{StaticResource Panel}">
+                                            <Image Source="{Binding Picture}" MaxWidth="280" MaxHeight="230" Stretch="Uniform" StretchDirection="DownOnly" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                          </Button>
+                                        </Grid>
+                                      </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                  </ItemsControl>
+                                </StackPanel>
                               </p:PixelFrame>
                             </StackPanel>
                           </StackPanel>
@@ -649,7 +708,7 @@
       <DockPanel Margin="26,16,26,24">
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
           <Button x:Name="ViewerClose" DockPanel.Dock="Right" Click="ViewerCloseClick" Padding="8,5" ToolTip="關閉（Esc）" AutomationProperties.Name="關閉圖片"><p:PixelIcon Glyph="close" Width="15" Height="15"/></Button>
-          <Button DockPanel.Dock="Right" Click="RevealClick" Content="在檔案總管顯示" FontSize="13" Margin="0,0,8,0"/>
+          <Button x:Name="ViewerReveal" DockPanel.Dock="Right" Click="RevealClick" Content="在檔案總管顯示" FontSize="13" Margin="0,0,8,0"/>
           <TextBlock x:Name="ViewerName" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0"/>
         </DockPanel>
         <Image x:Name="ViewerImage" Stretch="Uniform" StretchDirection="DownOnly" RenderOptions.BitmapScalingMode="HighQuality"/>
