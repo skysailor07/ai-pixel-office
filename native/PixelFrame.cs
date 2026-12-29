@@ -23,8 +23,11 @@ public sealed class PixelFrame : Border
         var u = Math.Round(2 * scale) / scale;
         double w = ActualWidth, h = ActualHeight;
         if (w < 4 * u || h < 4 * u) return;
-        dc.DrawRectangle(BorderBrush, null, new Rect(u, 0, w - 2 * u, h));
-        dc.DrawRectangle(BorderBrush, null, new Rect(0, u, w, h - 2 * u));
+        // Only the edges: a filled box would show through a transparent background.
+        dc.DrawRectangle(BorderBrush, null, new Rect(u, 0, w - 2 * u, u));
+        dc.DrawRectangle(BorderBrush, null, new Rect(u, h - u, w - 2 * u, u));
+        dc.DrawRectangle(BorderBrush, null, new Rect(0, u, u, h - 2 * u));
+        dc.DrawRectangle(BorderBrush, null, new Rect(w - u, u, u, h - 2 * u));
         dc.DrawRectangle(Background, null, new Rect(u, u, w - 2 * u, h - 2 * u));
         if (Background is SolidColorBrush { Color.A: > 0 }) dc.DrawRectangle(Shade, null, new Rect(u, h - 2 * u, w - 2 * u, u));
     }

@@ -345,9 +345,9 @@
   <Border DockPanel.Dock="Top" Height="34" Background="#10121d">
     <DockPanel>
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True" Margin="0,3,5,3">
-        <Button Style="{StaticResource Quiet}" Padding="10,4" Click="MinimizeClick" ToolTip="縮到最小" AutomationProperties.Name="縮到最小"><p:PixelIcon Glyph="minimize" Width="13" Height="13" Tint="{StaticResource Muted}"/></Button>
-        <Button x:Name="MaximizeButton" Style="{StaticResource Quiet}" Padding="10,4" Click="MaximizeClick" ToolTip="最大化" AutomationProperties.Name="最大化"><p:PixelIcon Glyph="maximize" Width="13" Height="13" Tint="{StaticResource Muted}"/></Button>
-        <Button Style="{StaticResource Quiet}" Padding="10,4" Click="CloseClick" ToolTip="關閉視窗" AutomationProperties.Name="關閉視窗"><p:PixelIcon Glyph="close" Width="13" Height="13" Tint="#ff8f8f"/></Button>
+        <Button Style="{StaticResource Quiet}" Focusable="False" Padding="10,4" Click="MinimizeClick" ToolTip="縮到最小" AutomationProperties.Name="縮到最小"><p:PixelIcon Glyph="minimize" Width="13" Height="13" Tint="{StaticResource Muted}"/></Button>
+        <Button x:Name="MaximizeButton" Style="{StaticResource Quiet}" Focusable="False" Padding="10,4" Click="MaximizeClick" ToolTip="最大化" AutomationProperties.Name="最大化"><p:PixelIcon Glyph="maximize" Width="13" Height="13" Tint="{StaticResource Muted}"/></Button>
+        <Button Style="{StaticResource Quiet}" Focusable="False" Padding="10,4" Click="CloseClick" ToolTip="關閉視窗" AutomationProperties.Name="關閉視窗"><p:PixelIcon Glyph="close" Width="13" Height="13" Tint="#ff8f8f"/></Button>
       </StackPanel>
       <p:PixelIcon Glyph="office" Width="18" Height="18" Margin="12,0,8,0"/>
       <TextBlock Text="AI Pixel Office" FontSize="12.5" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
