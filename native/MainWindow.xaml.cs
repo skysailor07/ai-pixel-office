@@ -475,8 +475,14 @@ public partial class MainWindow : Window
         var folder = room.ProjectPath == "" ? "" : $"\n專案資料夾：{room.ProjectPath}，請在這裡工作。";
         var text = $"請用 ai-pixel-office 的 join_office 加入聊天室「{room.Name}」（room: \"{room.Id}\"），用你自己的角色。{folder}\n"
             + "先用 get_office_state 看最近的訊息、白板和任務，再用 wait_for_messages（mention_only: true）等訊息；有人 @你 或 @all 時都要用 speak 回覆，然後繼續等，直到我叫你停。";
+        var target = room;
         if (!Copy(text)) return;
         InviteText.Text = "已複製";
+        if (target.ProjectPath != "")
+        {
+            try { await client.ConnectProjectAsync(target.Id); }
+            catch (Exception error) when (error is HttpRequestException or TaskCanceledException) { InviteText.Text = "已複製，但沒加好設定"; }
+        }
         await Task.Delay(1600);
         InviteText.Text = "邀請 AI";
     }

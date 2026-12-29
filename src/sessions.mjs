@@ -5,6 +5,7 @@ import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { helperOf } from './office-state.mjs';
+import { connectProject } from './project-connect.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MCP_SCRIPT = path.join(HERE, 'mcp-stdio.mjs');
@@ -168,6 +169,15 @@ export function createSessions({ office, url, dataDir, terminal = openTerminal, 
   };
   const note = (room, text) => { office.addSystemMessage(room.id, text); office.broadcast('message'); };
 
+  /** Gives Claude and Codex conversations in the project's folder the chat room's tools, also the ones opened in their apps. */
+  function connect(room, tools) {
+    const { changed, failed } = connectProject(room.projectPath, { script: MCP_SCRIPT, url, tools });
+    const names = { claude: 'Claude', gpt: 'Codex' };
+    if (changed.length) note(room, `已在專案資料夾加好聊天室設定（${changed.join('、')}）。已經開著的 Claude 或 Codex 對話讀不到，請開新的對話。`);
+    if (failed.length) note(room, `沒辦法在專案資料夾加上 ${failed.map((t) => names[t]).join('、')} 的聊天室設定，請檢查那裡原本的設定檔。`);
+    return { changed, failed };
+  }
+
   // opencode forgets servers added this way when it restarts, so this also runs before every prompt.
   async function connectOpencode(room) {
     const where = `?location[directory]=${encodeURIComponent(room.projectPath)}`;
@@ -218,11 +228,16 @@ export function createSessions({ office, url, dataDir, terminal = openTerminal, 
   }
 
   return {
+    /** For a conversation that the person opens themselves. */
+    connect: (ref) => connect(need(ref), ['claude', 'gpt']),
+
     /** Opens one new session per tool, and one more AI with its own number for each of helpers. One failing does not stop the others. */
     async launch(ref, tools, helpers = []) {
       const wanted = [...[...new Set(tools)].map((tool) => ({ tool })), ...[...new Set(helpers)].map((tool) => ({ tool, helper: true }))];
       if (!wanted.length || wanted.some(({ tool }) => !Object.hasOwn(TOOLS, tool))) throw new Error(`Tools must be from: ${Object.keys(TOOLS).join(', ')}`);
       const room = need(ref);
+      // They get the tools on their command line; this is for when the conversation is later moved to the app.
+      connect(room, ['claude', 'gpt'].filter((tool) => wanted.some((w) => w.tool === tool)));
       const results = await Promise.all(wanted.map(async ({ tool, helper }) => {
         let id = tool;
         try {

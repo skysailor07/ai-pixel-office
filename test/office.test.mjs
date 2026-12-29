@@ -216,3 +216,30 @@ test('terminal jobs pass the folder and prompt untouched', {skip:process.platfor
   assert.deepEqual(JSON.parse(fs.readFileSync(config(second), 'utf8')).mcpServers['ai-pixel-office'].args.slice(1, 3), ['--agent', 'claude-2']);
   assert.match(second.args[0], /你的角色是 claude-2/);
 });
+
+test('a project gets the chat room tools for Claude and Codex, and keeps its own settings', async t => {
+  const { connectProject } = await import('../src/project-connect.mjs');
+  const dir = temp(t), at = (...p) => path.join(dir, ...p), text = (...p) => fs.readFileSync(at(...p), 'utf8');
+  const options = { script:'C:\\a b\\mcp.mjs', url:'http://x' };
+  fs.mkdirSync(at('new', '.git', 'info'), { recursive:true });
+  fs.writeFileSync(at('new', '.git', 'info', 'exclude'), '# mine');
+  assert.deepEqual(connectProject(at('new'), options), { changed:['.mcp.json', '.codex/config.toml'], failed:[] });
+  assert.deepEqual(JSON.parse(text('new', '.mcp.json')).mcpServers['ai-pixel-office'], { command:process.execPath, args:['C:\\a b\\mcp.mjs', '--agent', 'claude', '--url', 'http://x'] });
+  assert.match(text('new', '.codex', 'config.toml'), /^\[mcp_servers\.ai-pixel-office\]\ncommand = ".*"\nargs = \["C:\\\\a b\\\\mcp\.mjs","--agent","gpt"/);
+  assert.equal(text('new', '.git', 'info', 'exclude'), '# mine\n/.mcp.json\n/.codex/config.toml\n');
+  assert.deepEqual(connectProject(at('new'), options).changed, []);
+
+  fs.mkdirSync(at('old', '.codex'), { recursive:true });
+  fs.writeFileSync(at('old', '.mcp.json'), '\uFEFF{"mcpServers":{"other":{"command":"x"}},"more":1}');
+  fs.writeFileSync(at('old', '.codex', 'config.toml'), 'model = "m"\n\n[tui]\na = 1\n');
+  assert.equal(connectProject(at('old'), options).changed.length, 2);
+  const merged = JSON.parse(text('old', '.mcp.json'));
+  assert.deepEqual([merged.more, Object.keys(merged.mcpServers)], [1, ['other', 'ai-pixel-office']]);
+  assert.match(text('old', '.codex', 'config.toml'), /^model = "m"\n\n\[tui\]\na = 1\n\n\[mcp_servers\.ai-pixel-office\]/);
+
+  fs.mkdirSync(at('odd'));
+  fs.writeFileSync(at('odd', '.mcp.json'), '{ broken');
+  t.mock.method(console, 'error', () => {});
+  assert.deepEqual(connectProject(at('odd'), options), { changed:['.codex/config.toml'], failed:['claude'] });
+  assert.equal(text('odd', '.mcp.json'), '{ broken');
+});

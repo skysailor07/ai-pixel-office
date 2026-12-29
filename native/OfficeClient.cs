@@ -237,6 +237,13 @@ public sealed class OfficeClient
         return body.GetProperty("room").GetProperty("id").GetString()!;
     }
 
+    /// <summary>Adds the chat room's tools to the settings in the room's project folder, for conversations opened by hand.</summary>
+    public async Task ConnectProjectAsync(string roomId)
+    {
+        using var response = await http.PostAsJsonAsync(new Uri(baseUri, $"api/rooms/{Uri.EscapeDataString(roomId)}/connect"), new { }, Json);
+        response.EnsureSuccessStatusCode();
+    }
+
     public sealed record SessionResult(string Tool, bool Ok, string Note);
 
     /// <summary>Opens a new session for each tool in the room's folder and has it join. Each of helpers becomes one more AI of that kind, such as claude-2.</summary>

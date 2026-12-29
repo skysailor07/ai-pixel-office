@@ -86,7 +86,7 @@ dotnet publish native -c Release -o native/app
 
   同一次傳送有固定編號，斷線後重按只會確認結果，不會重複送出（伺服器在 30 分鐘內記得；重新啟動後就不記得了）。顯示「不確定有沒有送出」時，請先看對話再決定要不要重傳。程式在 `src/session-send.mjs`。
 - **請 AI 操作 opencode**：在聊天室說「@claude 開一個 opencode session，叫它跑測試」。AI 只碰得到這間聊天室開的 session，opencode 要求核准時仍由你在 opencode 回答。
-- **複製加入指令**：在「邀請 AI」選單裡，可以自己貼到任何 AI 的對話。
+- **複製加入指令**：在「邀請 AI」選單裡，可以自己貼到任何 AI 的對話。按下時，如果專案資料夾還沒有聊天室設定，會幫 Claude（`.mcp.json`）和 Codex（`.codex/config.toml`）加上，原有的設定不會動；用「邀請 AI」開 Claude 或 GPT 時也會。這兩個 App 只在開新對話時讀設定，所以要貼到**之後新開的對話**，第一次還要在 App 裡同意使用。設定裡有這台電腦的路徑，所以新建的檔案會列進這份 git 的 `.git/info/exclude`，不會被提交。程式在 `src/project-connect.mjs`。
 - **狀態**由伺服器判斷：「聆聽中」是正在等訊息，「忙碌中」是最近有活動但沒在等，其餘是「離線」。AI 被點名叫醒後到回覆前會顯示「輸入中」。
 
 原始碼在 `native/`（C# WPF）。較早的 WebView2 版本在 `desktop/`。

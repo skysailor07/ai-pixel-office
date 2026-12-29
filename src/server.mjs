@@ -109,6 +109,14 @@ app.post('/api/rooms/:id/sessions', async (req, res) => {
   }
 });
 
+app.post('/api/rooms/:id/connect', (req, res) => {
+  try {
+    res.json({ ok: true, ...sessions.connect(req.params.id) });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
 app.post('/api/opencode', async (req, res) => {
   try {
     const { agentId, action, sessionId, text, roomId } = req.body || {};
